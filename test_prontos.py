@@ -184,6 +184,34 @@ class TestProntos(unittest.TestCase):
         self.assertEqual(b["titulo"], "/compras?ano=2025")
         self.assertEqual(b["fontes"], "/transparencia/compras?ano=2025")
 
+    def test_retomada_de_download_respeita_versao_do_arquivo(self):
+        rota = "/transparencia/dados/analises.zip"
+        dados, cabecalho = self.get(rota)
+        tamanho = len(dados)
+        for faixa, inicio, fim in (("bytes=0-19", 0, 19), ("bytes=20-", 20, tamanho-1),
+                                   ("bytes=-30", tamanho-30, tamanho-1),
+                                   (f"bytes=5-{tamanho+10}", 5, tamanho-1)):
+            with self.subTest(faixa=faixa):
+                pedido = urllib.request.Request(self.base + rota, headers={"Range": faixa})
+                with urllib.request.urlopen(pedido, timeout=5) as r:
+                    self.assertEqual(r.status, 206)
+                    self.assertEqual(r.headers["Accept-Ranges"], "bytes")
+                    self.assertEqual(r.headers["Content-Range"], f"bytes {inicio}-{fim}/{tamanho}")
+                    self.assertEqual(int(r.headers["Content-Length"]), fim-inicio+1)
+                    self.assertEqual(r.read(), dados[inicio:fim+1])
+        self.assertTrue(cabecalho["ETag"])
+        for versao, status in ((cabecalho["ETag"], 206), ('"anterior"', 200)):
+            pedido = urllib.request.Request(self.base + rota, headers={"Range": "bytes=20-", "If-Range": versao})
+            with urllib.request.urlopen(pedido, timeout=5) as r:
+                self.assertEqual(r.status, status)
+                self.assertEqual(r.read(), dados[20:] if status == 206 else dados)
+        pedido = urllib.request.Request(self.base + rota, headers={"Range": f"bytes={tamanho}-"})
+        with self.assertRaises(urllib.error.HTTPError) as erro:
+            urllib.request.urlopen(pedido, timeout=5)
+        with erro.exception as r:
+            self.assertEqual(r.code, 416)
+            self.assertEqual(r.headers["Content-Range"], f"bytes */{tamanho}")
+
     def test_head_disponivel_com_downloads_ocupados(self):
         rota = "/transparencia/dados/analises.zip"
         dados, cabecalho = self.get(rota)

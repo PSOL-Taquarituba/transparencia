@@ -351,6 +351,10 @@ um download de 2 GB. Agora sai em uma: `/api/gastos?ano=2025&subfuncao=12.306`.
   `randomblob` bloqueado, até 5000 linhas, 10 s e 2 consultas ao mesmo tempo), `/api/dados` (dicionário e exemplos),
   `/api/conciliacoes`, `/api/alertas` e o download `/dados/acervo-publico.sqlite` (ou `.gz`), que tem limite
   próprio de 2 downloads ao mesmo tempo e não ocupa as vagas das páginas.
+  O servidor aceita `HEAD` sem reservar vaga de transferência. Para retomar um download, envie uma faixa
+  `Range: bytes=N-` e o `ETag` da resposta original em `If-Range`. Só acrescente os bytes ao arquivo se receber
+  HTTP 206 com o início esperado em `Content-Range`. HTTP 200 traz o arquivo inteiro e substitui a cópia parcial.
+  Confira o SHA-256 final em `/api/dados`.
 - **Outros ajustes:** `/api/resumo` devolve `total_grupos`, `truncado` e `aviso_limite`; a busca acha 83/2021,
   083/2021 e 83/21 como o mesmo número (as coletas gravam `#83/2021#` na busca; para os itens antigos, rode
   `python3 -m acervo.manutencao --aplicar-busca`); `pncp_itens` guarda a situação de cada item; a DCA guarda

@@ -1979,6 +1979,18 @@ def html_dados(con, p, resultado=None, erro=None):
 
 # ---------------------------------------------------------------- HTTP
 
+def intervalo_download(faixa, tamanho):
+    """Uma única faixa de bytes, com fim exclusivo. Pedidos múltiplos recebem o arquivo inteiro."""
+    m = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", faixa.strip(), re.I)
+    if not m or not any(m.groups()):
+        return None
+    if not m[1]:
+        return max(0, tamanho - int(m[2])), tamanho
+    inicio = int(m[1])
+    fim = min(tamanho, int(m[2]) + 1) if m[2] else tamanho
+    return inicio, fim
+
+
 VAGAS = threading.BoundedSemaphore(PEDIDOS_SIMULTANEOS)
 VAGAS_DOWNLOAD = threading.BoundedSemaphore(2)
 DOWNLOADS_PUBLICOS = {"/dados/" + publico.NOME_ARQUIVO, "/dados/" + publico.NOME_ARQUIVO + ".gz",
@@ -2156,25 +2168,45 @@ class Manipulador(BaseHTTPRequestHandler):
         try:
             try:
                 if vagas is None:
-                    tamanho = arq.stat().st_size
+                    info = arq.stat()
                 else:
                     arquivo = arq.open("rb")
-                    tamanho = os.fstat(arquivo.fileno()).st_size
+                    info = os.fstat(arquivo.fileno())
             except OSError:
                 return self.json({"erro": "arquivo temporariamente indisponível"}, 503,
                                  extra={"Retry-After": "60"})
-            self.send_response(200)
+            # A publicação substitui arquivos inteiros. Identifique a versão do arquivo aberto.
+            tamanho = info.st_size
+            etag = f'"{info.st_ino:x}-{info.st_mtime_ns:x}-{tamanho:x}"'
+            intervalo = None
+            if arquivo is not None and self.headers.get("If-Range", etag) == etag:
+                intervalo = intervalo_download(self.headers.get("Range", ""), tamanho)
+            inicio, fim = intervalo or (0, tamanho)
+            if intervalo and inicio >= fim:
+                return self.enviar(416, b"", "application/octet-stream",
+                                   extra={"Content-Range": f"bytes */{tamanho}", "ETag": etag,
+                                          "Accept-Ranges": "bytes"})
+            if intervalo:
+                arquivo.seek(inicio)
+            self.send_response(206 if intervalo else 200)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("ETag", etag)
+            self.send_header("Access-Control-Expose-Headers", "Accept-Ranges, Content-Range, ETag")
+            if intervalo:
+                self.send_header("Content-Range", f"bytes {inicio}-{fim-1}/{tamanho}")
             self.send_header("Content-Type", {".gz": "application/gzip", ".zip": "application/zip"}.get(arq.suffix, "application/vnd.sqlite3"))
-            self.send_header("Content-Length", str(tamanho))
+            self.send_header("Content-Length", str(fim - inicio))
             self.send_header("Content-Disposition", f'attachment; filename="{arq.name}"')
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             if arquivo is not None:
-                while bloco := arquivo.read(1 << 20):
+                restante = fim - inicio
+                while restante and (bloco := arquivo.read(min(1 << 20, restante))):
                     self.wfile.write(bloco)
-        except (BrokenPipeError, ConnectionResetError):
+                    restante -= len(bloco)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
         finally:
             if arquivo is not None:
