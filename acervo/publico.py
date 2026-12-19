@@ -785,6 +785,7 @@ def gerar(origem=None, destino=None, hoje=None, *, com_analises=False):
         anos_desp = [a for (a,) in dst.execute("SELECT DISTINCT ano FROM despesa_evento ORDER BY ano")]
         meta = {
             "gerado_em": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "data_referencia": hoje.isoformat(),
             "versao_esquema": VERSAO_ESQUEMA,
             "execucao_id": ultima[0] if ultima else None, "selo_execucao": ultima[1] if ultima else None,
             "execucao_inicio": ultima[2] if ultima else None,
@@ -822,7 +823,13 @@ def gerar(origem=None, destino=None, hoje=None, *, com_analises=False):
         meta["sha256_sqlite"] = _sha256(destino)
         meta["sha256_gz"] = _sha256(gz)
         meta["bytes_sqlite"], meta["bytes_gz"] = destino.stat().st_size, gz.stat().st_size
-        (destino.parent / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        if com_analises:
+            meta["bytes_analises"] = (destino.parent / prontos.BANCO).stat().st_size
+            meta["bytes_zip"] = (destino.parent / prontos.PACOTE).stat().st_size
+        manifesto = destino.parent / "meta.json"
+        temporario = manifesto.with_suffix(".json.tmp")
+        temporario.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(temporario, manifesto)
         return meta
     finally:
         if dst is not None:
@@ -841,27 +848,50 @@ def _sha256(caminho):
     return h.hexdigest()
 
 
+def publicacao_atual(hoje):
+    """Só reaproveita uma publicação completa, do mesmo dia de referência e sem novos eventos."""
+    from . import prontos
+    raiz = pasta()
+    try:
+        meta = json.loads((raiz / "meta.json").read_text(encoding="utf-8"))
+        if meta["data_referencia"] != hoje.isoformat() or meta["versao_esquema"] != VERSAO_ESQUEMA:
+            return False
+        for nome, campo in ((NOME_ARQUIVO, "bytes_sqlite"), (NOME_ARQUIVO + ".gz", "bytes_gz"),
+                            (prontos.BANCO, "bytes_analises"), (prontos.PACOTE, "bytes_zip")):
+            caminho = raiz / nome
+            if not caminho.is_file() or not meta[campo] or caminho.stat().st_size != meta[campo]:
+                return False
+        anterior = prontos.abrir(raiz)
+        if anterior is None:
+            return False
+        try:
+            linha = anterior.execute("SELECT dados FROM catalogo").fetchone()
+            if not linha:
+                return False
+            info = json.loads(linha[0])
+        finally:
+            anterior.close()
+        if any(info[k] != meta[k] for k in ("gerado_em", "execucao_id", "selo_execucao")):
+            return False
+        ultimo = info["ultimo_evento"]
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.DatabaseError):
+        return False
+    src = banco.conectar(somente_leitura=True)
+    try:
+        return src.execute("SELECT max(id) FROM eventos").fetchone()[0] == ultimo
+    finally:
+        src.close()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--destino", help="arquivo de saída (padrão: dados/publico/acervo-publico.sqlite)")
     ap.add_argument("--se-mudou", action="store_true", help="pula a publicação se não houve eventos novos no dia")
     a = ap.parse_args(argv)
-    if a.se_mudou and not a.destino and arquivo().exists():
-        from . import prontos
-        anterior = prontos.abrir(pasta())
-        if anterior is not None:
-            try:
-                info = json.loads(anterior.execute("SELECT dados FROM catalogo").fetchone()[0])
-            finally:
-                anterior.close()
-            src = banco.conectar(somente_leitura=True)
-            try:
-                evento = src.execute("SELECT 1 FROM eventos WHERE execucao_id>? LIMIT 1",
-                                     (info["execucao_id"] or 0,)).fetchone()
-            finally:
-                src.close()
-            if not evento and info["gerado_em"][:10] == dt.date.today().isoformat():
-                return 0
+    if a.se_mudou and not a.destino:
+        from .analises import BRASILIA
+        if publicacao_atual(dt.datetime.now(BRASILIA).date()):
+            return 0
     inicio = dt.datetime.now()
     meta = gerar(destino=a.destino, com_analises=True)
     print(f"[{inicio:%Y-%m-%d %H:%M:%S}] banco público gerado em {(dt.datetime.now() - inicio).seconds} s: "

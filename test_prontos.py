@@ -1,7 +1,9 @@
 """Publicação de análises com o mesmo banco e servidor usados no deploy."""
 import contextlib
+import datetime as dt
 import io
 import json
+import shutil
 import tempfile
 import threading
 import unittest
@@ -58,6 +60,41 @@ class TestProntos(unittest.TestCase):
 
     def api(self, consulta):
         return json.loads(self.get("/api/pronto/" + consulta)[0])
+
+    def test_publicacao_so_reaproveita_pacote_completo(self):
+        self.assertTrue(publico.publicacao_atual(HOJE))
+        self.assertFalse(publico.publicacao_atual(HOJE + dt.timedelta(days=1)))
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            arquivos = [publico.NOME_ARQUIVO, publico.NOME_ARQUIVO + ".gz",
+                        prontos.BANCO, prontos.PACOTE, "meta.json"]
+            for nome in arquivos:
+                shutil.copyfile(publico.pasta() / nome, raiz / nome)
+            with patch.object(publico, "pasta", return_value=raiz):
+                self.assertTrue(publico.publicacao_atual(HOJE))
+                for nome in arquivos:
+                    with self.subTest(nome=nome):
+                        p = raiz / nome
+                        original = p.read_bytes()
+                        p.unlink()
+                        self.assertFalse(publico.publicacao_atual(HOJE))
+                        p.write_bytes(original[:10])
+                        self.assertFalse(publico.publicacao_atual(HOJE))
+                        p.write_bytes(original)
+                meta = json.loads((raiz / "meta.json").read_text(encoding="utf-8"))
+                meta["execucao_id"] += 1
+                (raiz / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+                self.assertFalse(publico.publicacao_atual(HOJE))
+
+    def test_publicacao_detecta_evento_novo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with contextlib.closing(banco.conectar(somente_leitura=True)) as original, \
+                 patch.object(banco, "ARQUIVO_BANCO", Path(tmp)/"teste.db"), \
+                 contextlib.closing(banco.conectar()) as copia:
+                original.backup(copia)
+                self.assertTrue(publico.publicacao_atual(HOJE))
+                _rodar(copia, "tce_receitas", [("receita", dict(data="2025-02-10", valor=40))], "2025-02")
+                self.assertFalse(publico.publicacao_atual(HOJE))
 
     def test_cache_nao_recalcula(self):
         with patch.object(servidor, "painel", side_effect=AssertionError):
