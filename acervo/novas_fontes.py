@@ -52,8 +52,8 @@ def espera_limite(retry_after, tentativa):
         return min(120, 20 * (tentativa + 1))
 
 
-def baixar_url(url, params=None, tentativas=5, timeout=120, accept="application/json"):
-    """GET com novas tentativas. Devolve bytes, ou None para 204/404."""
+def baixar_url(url, params=None, tentativas=5, timeout=120, accept="application/json", *, aceitar_404=True):
+    """GET com novas tentativas. Retorna None para 204 e, quando permitido, 404."""
     if params:
         url = url + "?" + urllib.parse.urlencode(params)
     host = urllib.parse.urlsplit(url).netloc
@@ -69,6 +69,8 @@ def baixar_url(url, params=None, tentativas=5, timeout=120, accept="application/
             _HOSTS_EM_LIMITE.discard(host)      # respondeu: volta a ter todas as tentativas
             return corpo
         except urllib.error.HTTPError as e:
+            if e.code == 404 and not aceitar_404:
+                raise RuntimeError(f"HTTP 404 em {url}") from e
             if e.code in (204, 404):
                 return None
             ultimo, codigo = f"HTTP {e.code} em {url}", e.code
@@ -187,7 +189,8 @@ def paginar_pncp(endpoint, params, base=f"{PNCP_API}/consulta/v1"):
     out, pag, anunciado = [], 1, None
     vistas = set()
     while True:
-        b = baixar_url(f"{base}/{endpoint}", {**params, "pagina": pag, "tamanhoPagina": 50})
+        b = baixar_url(f"{base}/{endpoint}", {**params, "pagina": pag, "tamanhoPagina": 50},
+                       aceitar_404=False)
         if b is None and pag == 1:
             break
         if not b:

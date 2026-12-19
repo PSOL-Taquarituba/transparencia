@@ -31,6 +31,19 @@ from acervo.temas import temas
 
 
 class TestColetaHTTP(unittest.TestCase):
+    @patch("acervo.novas_fontes.urllib.request.urlopen")
+    def test_pncp_404_nao_equivale_a_consulta_vazia(self, abrir):
+        from urllib.error import HTTPError
+        from acervo.novas_fontes import baixar_url, paginar_pncp
+        abrir.side_effect = HTTPError("https://example.org", 404, "Not found", {}, None)
+        with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
+            paginar_pncp("contratacoes/publicacao", {"codigoModalidadeContratacao": 1})
+        abrir.assert_called_once()
+        self.assertIsNone(baixar_url("https://example.org"))
+        abrir.side_effect = None
+        abrir.return_value.__enter__.return_value.status = 204
+        self.assertEqual(paginar_pncp("contratos", {}), [])
+
     @patch("acervo.novas_fontes.baixar_url")
     def test_proxima_pagina_municipal(self, baixar):
         fonte = DiarioOficialItai()
