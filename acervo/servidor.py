@@ -110,6 +110,11 @@ def data_param(nome, s, fim=False):
         t = f"{m[3]}-{m[2]}-{m[1]}"
     if not re.fullmatch(r"[12]\d{3}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?", t):
         raise ValueError(f"{nome} inválido: {s!r}. Use AAAA, AAAA-MM, AAAA-MM-DD ou DD/MM/AAAA")
+    if len(t) == 10:
+        try:
+            dt.date.fromisoformat(t)
+        except ValueError as erro:
+            raise ValueError(f"{nome} inválido: a data {s!r} não existe no calendário") from erro
     return t + "-99" if fim and len(t) < 10 else t
 
 
@@ -169,18 +174,27 @@ def filtros_registros(p):
             raise ValueError("ano inválido: use AAAA")
         w.append("r.data BETWEEN ? AND ?")
         a.extend([p["ano"], p["ano"] + "-99"])
-    if p.get("desde"):
-        w.append("r.data >= ?"); a.append(data_param("desde", p["desde"]))
-    if p.get("ate"):
-        w.append("r.data <= ?"); a.append(data_param("ate", p["ate"], fim=True))
+    desde = data_param("desde", p["desde"]) if p.get("desde") else None
+    ate = data_param("ate", p["ate"], fim=True) if p.get("ate") else None
+    if desde and ate and desde > ate:
+        raise ValueError("A data inicial deve ser anterior ou igual à data final.")
+    if desde:
+        w.append("r.data >= ?"); a.append(desde)
+    if ate:
+        w.append("r.data <= ?"); a.append(ate)
     if p.get("evento"):
         w.append("EXISTS (SELECT 1 FROM versoes v2 WHERE v2.hash=r.hash AND json_extract(v2.dados, '$.evento') = ?)")
         a.append(p["evento"])
     if p.get("escopo"):
         w.append("r.escopo = ?"); a.append(p["escopo"])
-    for nome, op in (("valor_min", ">="), ("valor_max", "<=")):
-        if p.get(nome):
-            a.append(numero_param(nome, p[nome])); w.append(f"r.valor {op} ?")
+    minimo = numero_param("valor_min", p["valor_min"]) if p.get("valor_min") else None
+    maximo = numero_param("valor_max", p["valor_max"]) if p.get("valor_max") else None
+    if minimo is not None and maximo is not None and minimo > maximo:
+        raise ValueError("O valor mínimo deve ser menor ou igual ao valor máximo.")
+    if minimo is not None:
+        a.append(minimo); w.append("r.valor >= ?")
+    if maximo is not None:
+        a.append(maximo); w.append("r.valor <= ?")
     return ("WHERE " + " AND ".join(w)) if w else "", a
 
 
@@ -424,7 +438,9 @@ ol.lista .linha1{font-family:Arial,Helvetica,sans-serif;font-size:.8em;color:#44
 ol.lista .valor{float:right;font-family:Arial,Helvetica,sans-serif;font-weight:bold;color:#111;font-size:1.05em}
 .removido{text-decoration:line-through;color:#666}
 form.filtros{font-family:Arial,Helvetica,sans-serif;font-size:.85em;background:#f6f6f6;padding:12px;margin:16px 0;border:1px solid #e0e0e0}
-form.filtros input,form.filtros select{font-size:1em;padding:4px 6px;margin:0 10px 6px 0;border:1px solid #999;background:#fff}
+form.filtros input,form.filtros select{box-sizing:border-box;max-width:100%;font-size:1em;padding:4px 6px;margin:0 10px 6px 0;border:1px solid #999;background:#fff}
+form.filtros label{display:inline-flex;flex-direction:column;max-width:100%;vertical-align:top}
+form.filtros details{margin:6px 0 10px}
 form.filtros input[name=q]{width:320px}
 button{font-size:1em;padding:4px 14px;border:1px solid #111;background:#111;color:#fff;cursor:pointer}
 dl{display:grid;grid-template-columns:220px 1fr;gap:6px 16px;margin:12px 0}
@@ -514,14 +530,27 @@ def form_filtros(p, fonte=None):
                     for k, n in (("-data", "mais recentes"), ("data", "mais antigos"),
                                  ("-valor", "maior valor"), ("valor", "menor valor"),
                                  ("alterado", "alterados por último")))
-    extras = "".join(f'{k} <input name="{k}" size="12" value="{esc(p[k])}"> '
-                     for k in ("escopo", "evento") if p.get(k))
-    return f"""<form class="filtros" method="get">{extras}
-<input name="q" value="{esc(p.get('q'))}" placeholder="buscar (ex.: merenda, nome do fornecedor, CNPJ)">{sel}<br>
-de <input type="date" name="desde" value="{esc(p.get('desde'))}"> até <input type="date" name="ate" value="{esc(p.get('ate'))}">
-valor mín. <input name="valor_min" size="8" value="{esc(p.get('valor_min'))}">
-<select name="ordem">{ordem}</select>
-<label><input type="checkbox" name="removidos" value="todos"{" checked" if p.get("removidos") == "todos" else ""}> incluir removidos</label>
+    if not fonte:
+        sel = f"<label>Fonte{sel}</label>"
+    def data_filtro(k, titulo):
+        valor = data_param(k, p[k]) if p.get(k) else ""
+        # O navegador descarta anos e meses parciais em campos do tipo date.
+        tipo = "text" if valor and len(valor) < 10 else "date"
+        return f'<label>{titulo}<input type="{tipo}" name="{k}" value="{esc(valor)}"></label>'
+    status = "".join(f'<option value="{k}"{" selected" if p.get("removidos", "0") == k else ""}>{n}</option>'
+                     for k, n in (("0", "ativos"), ("todos", "ativos e removidos"), ("1", "somente removidos")))
+    campos = (("ano", "Ano"), ("orgao", "Órgão"), ("pessoa", "Fornecedor ou contratado"),
+              ("escopo", "Escopo da coleta"), ("evento", "Evento"))
+    aberto = " open" if any(p.get(k) for k, _ in campos) else ""
+    extras = "".join(f'<label>{titulo}<input name="{k}" value="{esc(p.get(k))}"></label>' for k, titulo in campos)
+    return f"""<form class="filtros" method="get">
+<label>Buscar<input name="q" value="{esc(p.get('q'))}" placeholder="Merenda, fornecedor ou CNPJ"></label>{sel}<br>
+{data_filtro("desde", "De")} {data_filtro("ate", "Até")}
+<label>Valor mínimo (R$)<input name="valor_min" size="12" value="{esc(p.get('valor_min'))}"></label>
+<label>Valor máximo (R$)<input name="valor_max" size="12" value="{esc(p.get('valor_max'))}"></label>
+<label>Ordenar por<select name="ordem">{ordem}</select></label>
+<label>Registros<select name="removidos">{status}</select></label>
+<details{aberto}><summary>Mais filtros</summary>{extras}</details>
 <button>Filtrar</button></form>"""
 
 

@@ -40,6 +40,27 @@ def _db(teste):
 
 
 class TestExportacaoBusca(unittest.TestCase):
+    def test_formulario_preserva_recorte_da_busca(self):
+        p = dict(ano="2024", orgao="Educação & Saúde", pessoa='A "B"', evento="Valor Pago",
+                 escopo="2024-05", valor_min="0", valor_max="10,00", desde="2024-05",
+                 ate="31/05/2024", removidos="1", pagina="3")
+        corpo = servidor.form_filtros(p)
+        valores = {k: html.unescape(v) for k, v in re.findall(r'name="(\w+)"[^>]* value="([^"]*)"', corpo)}
+        for k in ("ano", "orgao", "pessoa", "evento", "escopo", "valor_min", "valor_max", "desde"):
+            self.assertEqual(valores[k], p[k])
+        self.assertIn('type="text" name="desde"', corpo)
+        self.assertIn('type="date" name="ate" value="2024-05-31"', corpo)
+        self.assertIn('<option value="1" selected>somente removidos', corpo)
+        self.assertIn("<details open>", corpo)
+        self.assertNotIn('name="pagina"', corpo)
+
+    def test_filtros_recusam_intervalos_invalidos(self):
+        for p in (dict(ate="29/02/2025"), dict(desde="2026-04-31"),
+                  dict(desde="2026-03", ate="2026-02"), dict(valor_min="0", valor_max="-0,01")):
+            with self.subTest(p=p), self.assertRaises(ValueError):
+                servidor.filtros_registros(p)
+        servidor.filtros_registros(dict(desde="29/02/2024", ate="2024-02", valor_min="0", valor_max="0"))
+
     def test_pagina_final_tem_mesmos_ids_no_html_json_csv(self):
         con = _db(self)
         _rodar(con, _itens(servidor.POR_PAGINA + 3), fonte="pncp_licitacoes")
