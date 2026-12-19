@@ -1204,24 +1204,43 @@ TEXTO_ESTADO = {
 }
 
 
+def mes_br(mes):
+    return f"{mes[5:7]}/{mes[:4]}" if mes else "Sem registros mensais"
+
+
 def aviso_saude(con, fid):
     if fid in SOMENTE_HISTORICO:
         return '<p class="sub">Coleção histórica sem atualização automática. <a href="/regiao">Comparar indicadores municipais</a></p>'
     s = next((x for x in saude(con)["fontes"] if x["id"] == fid), None)
+    periodo = (f'<p>Última competência com registros na coleção · <strong>{mes_br(s["ultima_competencia"])}</strong>. '
+               'O mês pode estar incompleto.</p>' if s and s.get("ultima_competencia") else "")
     if not s or s["estado"] not in RUINS:
-        return ""
+        return periodo
     quando = f' em {data_br(s["ultima_tentativa"])}' if s["ultima_tentativa"] and s["estado"] != "atrasada" else ""
     boa = (f' Os dados abaixo são os da última coleta boa, de {data_br(s["ultima_coleta_boa"])}.'
            if s["ultima_coleta_boa"] else "")
     ver = f' <a href="/atualizacoes/{s["ultima_execucao"]}">Ver o que houve</a>.' if s["ultima_execucao"] else ""
-    return f'<p class="alerta">{TEXTO_ESTADO[s["estado"]]}{quando}.{boa}{ver}</p>'
+    return periodo + f'<p class="alerta">{TEXTO_ESTADO[s["estado"]]}{quando}.{boa}{ver}</p>'
 
 
 def html_saude(d):
+    mensais = [x for x in d["fontes"] if "ultima_competencia" in x]
+    cobertura = ""
+    if mensais:
+        cobertura = ('<h2>Até que mês há dados de Taquarituba?</h2>'
+                     '<p>A coleta pode estar em dia mesmo quando a fonte ainda não publicou o mês mais recente. '
+                     'A última competência pode estar incompleta e pode haver lacunas anteriores.</p>'
+                     + inicio_tabela("Cobertura mensal de Taquarituba",
+                                     ["Fonte", "Última competência com registros", "Última tentativa de coleta", "Situação"]))
+        for x in mensais:
+            dia = data_br((x["ultima_tentativa"] or "")[:10]) or "—"
+            cobertura += (f'<tr><th scope="row"><a href="/fonte/{x["id"]}">{esc(x["nome"])}</a></th>'
+                          f'<td>{mes_br(x["ultima_competencia"])}</td><td>{dia}</td><td>{esc(x["estado"])}</td></tr>')
+        cobertura += "</tbody></table></div>"
     ruins = [x for x in d["fontes"] if x["estado"] in RUINS]
     if not ruins:
         return (f'<p class="ok">As {len(d["fontes"])} fontes estão com a última coleta concluída e em dia. '
-                '<a href="/api/saude">Situação em JSON</a></p>')
+                '<a href="/api/saude">Situação em JSON</a></p>' + cobertura + '<h2>Todas as coletas</h2>')
     t = [f'<h2>Fontes que pedem atenção ({len(ruins)} de {len(d["fontes"])})</h2>'
          '<p class="sub">Quando a coleta de uma fonte falha ou é recusada, o site continua mostrando a última coleta boa. '
          '<a href="/api/saude">Situação em JSON</a></p>'
@@ -1231,7 +1250,7 @@ def html_saude(d):
         ver = f'<a href="/atualizacoes/{x["ultima_execucao"]}">#{x["ultima_execucao"]}</a> ' if x["ultima_execucao"] else ""
         t.append(f'<tr><td><a href="/fonte/{x["id"]}">{esc(x["nome"])}</a></td><td class="alerta">{esc(x["estado"])}</td>'
                  f'<td>{data_br(x["ultima_coleta_boa"]) if x["ultima_coleta_boa"] else "nunca"}</td><td>{ver}{esc(msg)}</td></tr>')
-    return "".join(t) + "</table><h2>Todas as coletas</h2>"
+    return "".join(t) + "</table>" + cobertura + "<h2>Todas as coletas</h2>"
 
 
 def html_fonte(con, fid, p):

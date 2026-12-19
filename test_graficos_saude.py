@@ -141,6 +141,33 @@ class TestConferencia(unittest.TestCase):
 
 
 class TestSaude(unittest.TestCase):
+    def test_competencia_separa_periodo_da_data_de_coleta(self):
+        con = _db(self)
+        con.execute("INSERT INTO versoes VALUES ('v','{}')")
+        for i, (fonte, escopo, data, removido) in enumerate([
+                ("tce_despesas", "2026-10", "2026-09-30", 0),
+                ("tce_despesas", "2026-11", "2026-11-15", 1),
+                ("sus_atendimentos", "2026", "2026-09-01", 0),
+                ("prefeitura_cargos", "2026-11", "2026-11-01", 0),
+                ("camara_cargos", "2026-13", "2026-11-01", 0)]):
+            con.execute("INSERT INTO registros(fonte,chave,escopo,hash,data,removido,titulo,busca,"
+                        "primeira_execucao,ultima_execucao,alterado_em) VALUES (?,?,?,'v',?,?,'','',1,1,'x')",
+                        (fonte, str(i), escopo, data, removido))
+        self._exec(con, "tce_despesas", "ok", "2026-12-19T05:40:00+00:00")
+        d = saude(con, dt.datetime(2026, 12, 19, 12, tzinfo=dt.timezone.utc))
+        fontes = {x["id"]: x for x in d["fontes"]}
+        self.assertEqual(fontes["tce_despesas"]["estado"], "ok")
+        self.assertEqual(fontes["tce_despesas"]["ultima_competencia"], "2026-10")
+        self.assertEqual(fontes["sus_atendimentos"]["ultima_competencia"], "2026-09")
+        self.assertEqual(fontes["prefeitura_cargos"]["ultima_competencia"], "2026-11")
+        self.assertIsNone(fontes["camara_cargos"]["ultima_competencia"])
+        self.assertIsNone(fontes["tce_receitas"]["ultima_competencia"])
+        self.assertNotIn("ultima_competencia", fontes["pncp_atas"])
+        for pagina in (servidor.html_saude(d), servidor.aviso_saude(con, "tce_despesas")):
+            self.assertIn("10/2026", pagina)
+        self.assertIn("09/2026", servidor.html_saude(d))
+        self.assertIn("10/2026", servidor.html_saude({"fontes": [fontes["tce_despesas"]]}))
+
     def _exec(self, con, fonte, status, inicio, mensagem=None):
         con.execute("INSERT INTO execucoes(fonte, escopos, inicio, fim, status, mensagem, hash_eventos, hash_anterior, hash) "
                     "VALUES (?,?,?,?,?,?,'','','')", (fonte, "[]", inicio, inicio, status, mensagem))
