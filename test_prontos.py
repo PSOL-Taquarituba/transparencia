@@ -134,6 +134,20 @@ class TestProntos(unittest.TestCase):
         self.assertIsNone(h.get("X-Acervo"))
         self.assertEqual(json.loads(dados)["pago"], 500)
 
+    def test_cobertura_mensal_no_cache_e_ao_vivo(self):
+        url = "/transparencia/api/pagamentos?ano=2025"
+        cache, h = self.get(url)
+        self.assertEqual(h["X-Acervo"], "precalculado")
+        ao_vivo, h = self.get(url + "&limite=1")
+        self.assertIsNone(h.get("X-Acervo"))
+        cobertura = json.loads(cache)["cobertura_mensal"]
+        self.assertEqual(cobertura, json.loads(ao_vivo)["cobertura_mensal"])
+        self.assertEqual(cobertura["data_referencia"], HOJE.isoformat())
+        self.assertIn("2025-01", cobertura["meses_com_registros"])
+        h = self.get("/transparencia/pagamentos?ano=2025&q=inexistente")[0].decode()
+        self.assertIn("nenhum corresponde aos filtros", h)
+        self.assertIn("não comprova gasto zero", h)
+
     def test_pagamentos_cnpj_com_e_sem_pontuacao(self):
         url = "/transparencia/api/pagamentos?ano=2025&q="
         simples = json.loads(self.get(url + "22222222000122")[0])

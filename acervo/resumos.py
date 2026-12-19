@@ -180,7 +180,7 @@ def formatos_cnpj(texto):
         return digitos, f"{digitos[:2]}.{digitos[2:5]}.{digitos[5:8]}/{digitos[8:12]}-{digitos[12:]}"
 
 
-def listar(con, rota, p, pagina, limite):
+def listar(con, rota, p, pagina, limite, *, referencia=None):
     args, filtros = [], []
     resultado = {}
     q = p.get("q", "").strip()
@@ -242,6 +242,21 @@ def listar(con, rota, p, pagina, limite):
         atual = {r["mes"][5:]: r["centavos"] for r in serie if r["mes"][:4] == str(ano)}
         anterior = {r["mes"][5:]: r["centavos"] for r in serie if r["mes"][:4] == str(ano-1)}
         comuns = sorted(atual.keys() & anterior.keys())
+        # O mês é o da data do pagamento. Uma competência posterior pode trazer estornos.
+        observados = {f"{ano}-{m}" for m in atual}
+        disponiveis = observados
+        if filtros:
+            disponiveis = {r[0] for r in con.execute(
+                "SELECT DISTINCT mes FROM pagamento_mensal WHERE mes BETWEEN ? AND ?",
+                (f"{ano}-01", f"{ano}-12"))}
+        calendario = {f"{ano}-{m:02d}" for m in range(1, 13)
+                      if ano and referencia and f"{ano}-{m:02d}" <= referencia[:7]}
+        resultado["cobertura_mensal"] = {
+            "data_referencia": referencia,
+            "meses_com_registros": sorted(observados),
+            "meses_sem_registros_no_acervo": sorted(calendario - disponiveis),
+            "meses_sem_resultado_para_filtros": sorted((calendario & disponiveis) - observados),
+        }
         a = sum(atual[m] for m in comuns) if comuns else None
         b = sum(anterior[m] for m in comuns) if comuns else None
         resultado.update(ano=ano, serie=serie, meses_comuns=comuns,

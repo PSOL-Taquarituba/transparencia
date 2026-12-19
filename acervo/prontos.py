@@ -71,7 +71,7 @@ def preparar_recortes(pub, con, servidor, meta):
     anos = [r[0] for r in pub.execute("SELECT DISTINCT substr(mes,1,4) FROM pagamento_mensal ORDER BY 1")]
     for ano in anos:
         p = {"ano": ano}
-        d = resumos.listar(pub, "pagamentos", p, 1, 40)
+        d = resumos.listar(pub, "pagamentos", p, 1, 40, referencia=meta.get("data_referencia"))
         d.update(gerado_em=meta["gerado_em"], execucao_id=meta["execucao_id"],
                  anos_detalhados=meta["anos_despesa_detalhada"])
         gravar_pagina(con, "pagamentos", ano, ano == anos[-1], d, servidor.html_resumo("pagamentos", d, p), meta)
@@ -148,7 +148,7 @@ def preparar(src, pub, caminho, hoje, meta):
                         (tipo, doc["id"], ano, doc["titulo"], doc["resumo"], busca, ordem, compacto(doc)))
 
         paineis, servicos, regioes = preparar_paineis(src, con, servidor, publicacao)
-        preparar_recortes(pub, con, servidor, publicacao)
+        preparar_recortes(pub, con, servidor, {**publicacao, "data_referencia": meta.get("data_referencia")})
         for (lid,) in pub.execute("SELECT licitacao_id FROM ficha"):
             d = resumos.detalhe(pub, lid)
             d.update(gerado_em=meta["gerado_em"], execucao_id=meta["execucao_id"],

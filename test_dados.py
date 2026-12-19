@@ -343,6 +343,19 @@ class TestBancoPublico(unittest.TestCase):
         d = resumos.listar(con, "pagamentos", {"ano":"2025", "q":"jose"}, 1, 1)
         self.assertEqual((d["total"], d["pago"], d["meses_comuns"]), (2, 51.3, ["01"]))
         self.assertEqual((d["comparavel"], d["anterior"], d["variacao_pct"]), (1.3, 1, 30))
+        def cobertura_mensal(q):
+            return resumos.listar(con, "pagamentos", {"ano": "2025", "q": q}, 1, 1,
+                                  referencia="2025-04-15")["cobertura_mensal"]
+        sem_filtro = cobertura_mensal("")
+        self.assertEqual(sem_filtro["meses_com_registros"], ["2025-01", "2025-03"])
+        self.assertEqual(sem_filtro["meses_sem_registros_no_acervo"], ["2025-02", "2025-04"])
+        self.assertEqual(sem_filtro["meses_sem_resultado_para_filtros"], [])
+        filtrada = cobertura_mensal("outra empresa")
+        self.assertEqual(filtrada["meses_com_registros"], [])
+        self.assertEqual(filtrada["meses_sem_registros_no_acervo"], ["2025-02", "2025-04"])
+        self.assertEqual(filtrada["meses_sem_resultado_para_filtros"], ["2025-01", "2025-03"])
+        con.execute("UPDATE pagamento_mensal SET centavos=0 WHERE mes='2025-03'")
+        self.assertEqual(cobertura_mensal("jose")["meses_com_registros"], ["2025-01", "2025-03"])
         r = resumos.listar(con, "cobertura", {"fonte":"tce_despesas"}, 1, 10)["registros"][0]
         self.assertIn("2025-02", r["lacunas"])
         self.assertNotIn("2025-03", r["lacunas"])

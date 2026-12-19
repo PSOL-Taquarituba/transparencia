@@ -1647,7 +1647,20 @@ def html_resumo(rota, d, p):
                           contratos="Contratos", aditivos="Aditivos", atas="Atas")
         elif rota == "pagamentos":
             ano = d["ano"]
-            partes.append(f'<h2>{ano} · {reais(d["pago"]) or "sem dados"}</h2>')
+            partes.append(f'<h2>{ano or "Pagamentos"} · {reais(d["pago"]) or "sem dados"}</h2>')
+            cobertura = d.get("cobertura_mensal", {})
+            meses = cobertura.get("meses_com_registros", [])
+            if meses:
+                partes.append(f'<p>Último mês com pagamentos no recorte · <strong>{mes_br(meses[-1])}</strong>. '
+                              'O total considera apenas os meses com registros.</p>')
+            for campo, mensagem in (("meses_sem_registros_no_acervo", "Sem pagamentos registrados no acervo"),
+                                    ("meses_sem_resultado_para_filtros", "Há pagamentos no acervo, mas nenhum corresponde aos filtros")):
+                if cobertura.get(campo):
+                    lista = ", ".join(mes_br(m) for m in cobertura[campo])
+                    partes.append(f'<p class="sub">{mensagem} · {lista}.</p>')
+            if cobertura.get("meses_sem_registros_no_acervo"):
+                partes.append('<p class="meta">A falta de registros não comprova gasto zero. '
+                              '<a href="/atualizacoes">Ver a última coleta e a competência do TCE</a>.</p>')
             if d["meses_comuns"]:
                 var = f' ({d["variacao_pct"]:+.2f}%)'.replace(".", ",") if d["variacao_pct"] is not None else ""
                 partes.append(f'<p>Meses em comum ({", ".join(d["meses_comuns"])}) · '
@@ -2349,7 +2362,7 @@ class Manipulador(BaseHTTPRequestHandler):
                                 else self.enviar(404, pagina("Compra não encontrada", GUIA_RESUMOS + "<h1>Compra não encontrada</h1>")))
                 else:
                     d = resumos.listar(con, rota[1:], p, inteiro(p.get("pagina"), 1, 1, 1000000),
-                                       inteiro(p.get("limite"), 40, 1, 200))
+                                       inteiro(p.get("limite"), 40, 1, 200), referencia=meta.get("data_referencia"))
                 d.update(gerado_em=meta["gerado_em"], execucao_id=meta["execucao_id"],
                          anos_detalhados=meta["anos_despesa_detalhada"])
                 if c.startswith("/api/"):
