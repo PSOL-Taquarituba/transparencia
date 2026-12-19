@@ -97,6 +97,18 @@ class TestProntos(unittest.TestCase):
                 _rodar(copia, "tce_receitas", [("receita", dict(data="2025-02-10", valor=40))], "2025-02")
                 self.assertFalse(publico.publicacao_atual(HOJE))
 
+    def test_tabelas_com_nome_foco_e_cabecalhos(self):
+        for rota in ("pagamentos?ano=2025", "servicos", "regiao", "ficha?id=L5"):
+            with self.subTest(rota=rota):
+                pagina = self.get("/transparencia/" + rota)[0].decode()
+                self.assertIn('class="rolagem" tabindex="0" role="group" aria-label="', pagina)
+                self.assertIn('<table aria-label="', pagina)
+                self.assertIn('<th scope="col">', pagina)
+                self.assertIn('.rolagem:focus-visible', pagina)
+        html = servidor.campos_analise({'teste "a"': [{"a&b": "item"}]})
+        self.assertIn('aria-label="Teste &quot;a&quot;"', html)
+        self.assertIn('<th scope="col">A&amp;b</th>', html)
+
     def test_cache_nao_recalcula(self):
         with patch.object(servidor, "painel", side_effect=AssertionError):
             for rota in (*prontos.PAINEIS, "ficha?id=L5", "painel?ano=2025"):

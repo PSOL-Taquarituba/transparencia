@@ -449,6 +449,8 @@ dl{display:grid;grid-template-columns:220px 1fr;gap:6px 16px;margin:12px 0}
 dt{color:#444;font-family:Arial,Helvetica,sans-serif;font-size:.85em;padding-top:3px}
 dd{margin:0;word-break:break-word}
 .rolagem{overflow-x:auto}.valores th{width:30%;text-align:left}.valores td{overflow-wrap:anywhere}
+.rolagem:focus-visible{outline:3px solid #075c84;outline-offset:-3px}
+.rolagem tbody th[scope=row]{border-bottom:1px solid #e5e5e5}
 table{border-collapse:collapse;width:100%;font-family:Arial,Helvetica,sans-serif;font-size:.85em;margin:12px 0}
 th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e5e5e5;vertical-align:top}
 th{border-bottom:2px solid #111}
@@ -635,6 +637,13 @@ def html_comparacao(d):
     return pagina("Comparar cidades", "".join(partes))
 
 
+def inicio_tabela(titulo, colunas):
+    """Título e nomes de colunas em texto puro. A área de rolagem aceita as setas do teclado."""
+    cab = "".join(f'<th scope="col">{esc(c)}</th>' for c in colunas)
+    return (f'<div class="rolagem" tabindex="0" role="group" aria-label="{esc(titulo)} · rolagem horizontal">'
+            f'<table aria-label="{esc(titulo)}"><thead><tr>{cab}</tr></thead><tbody>')
+
+
 def _criterios_regionais(ref):
     partes = ['<details><summary>Como foram escolhidas as referências?</summary>'
               '<p>Cada dimensão tem peso de um terço. Para população, valor das lavouras por habitante '
@@ -642,9 +651,9 @@ def _criterios_regionais(ref):
               'Dois zeros indicam diferença zero. A dimensão econômica usa a média dos dois últimos indicadores.</p>'
               '<p>Infraestrutura usa a média das diferenças absolutas de cobertura de água, esgoto e coleta '
               'de lixo em pontos percentuais. A tabela mostra as diferenças em escala de 0 a 100. '
-              'Quanto menor a distância, mais semelhantes são os perfis. A medida não avalia gestão municipal.</p>'
-              '<div style="overflow:auto"><table><thead><tr><th>Município</th><th>Porte</th>'
-              '<th>Infraestrutura</th><th>Economia</th><th>Distância média</th></tr></thead><tbody>']
+              'Quanto menor a distância, mais semelhantes são os perfis. A medida não avalia gestão municipal.</p>',
+              inicio_tabela("Diferenças em relação a Taquarituba",
+                            ["Município", "Porte", "Infraestrutura", "Economia", "Distância média"])]
     for linha in ref["distancias"]:
         valores = "".join('<td>' + f'{linha[k]*100:.2f}'.replace(".", ",") + '</td>'
                           for k in ("porte", "infraestrutura", "economia", "distancia"))
@@ -655,10 +664,8 @@ def _criterios_regionais(ref):
 
 
 def _tabela_regional(d, cidades):
-    partes = ['<div style="overflow:auto"><table><thead><tr><th>Indicador</th>']
-    for c in cidades:
-        partes.append(f'<th>{esc(c["nome"])}</th>')
-    partes.append('</tr></thead><tbody>')
+    titulo = "Indicadores de " + ", ".join(c["nome"] for c in cidades)
+    partes = [inicio_tabela(titulo, ["Indicador"] + [c["nome"] for c in cidades])]
     for k, meta in d["metricas"].items():
         valores = [c["indicadores"][k] for c in cidades]
         maior = max([v for v in valores if v is not None] + [0])
@@ -693,14 +700,13 @@ def html_servicos(d):
         v = r["pagamentos"].get(k)
         return link(v, reais(v["medida"])) if v else None
 
-    def tabela(colunas, linhas):
-        partes.append('<div style="overflow:auto"><table><thead><tr>')
-        partes.extend(f"<th>{c}</th>" for c in colunas)
-        partes.append("</tr></thead><tbody>")
+    def tabela(titulo, colunas, linhas):
+        partes.append(inicio_tabela(titulo, colunas))
         for linha in linhas:
             partes.append("<tr>")
-            for v in linha:
-                partes.append(f'<td>{v if v is not None and v != "" else "—"}</td>')
+            for i, v in enumerate(linha):
+                texto = v if v is not None and v != "" else "—"
+                partes.append(f'<th scope="row">{texto}</th>' if i == 0 else f'<td>{texto}</td>')
             partes.append("</tr>")
         partes.append("</tbody></table></div>")
         if aberto:
@@ -723,11 +729,11 @@ def html_servicos(d):
 
     secao("ensino", "Quanto foi pago em educação infantil por matrícula?", 1)
     grafico([r["infantil_por_matricula"] for r in cres], "Pago em educação infantil por matrícula de creche e pré. Ano sem coluna é ano sem dado", dinheiro=True)
-    tabela(["Ano", "Creche e pré", "Pago em educação infantil", "Por matrícula"],
+    tabela("Educação infantil por matrícula", ["Ano", "Creche e pré", "Pago em educação infantil", "Por matrícula"],
            ([r["ano"], r["matriculas_infantil"], gasto(r, "educacao_365"),
              reais(r["infantil_por_matricula"])] for r in serie))
     partes.append("<h3>Ensino fundamental e médio (rede pública)</h3>")
-    tabela(["Ano", "Matrículas 1º ao 5º", "Ideb iniciais", "Ideb finais", "Ideb médio", "PNAE (FNDE)", "PNATE (FNDE)", "Pago em todo o fundamental"],
+    tabela("Ensino fundamental e médio", ["Ano", "Matrículas 1º ao 5º", "Ideb iniciais", "Ideb finais", "Ideb médio", "PNAE (FNDE)", "PNATE (FNDE)", "Pago em todo o fundamental"],
            ([r["ano"], r["matriculas_1_a_5"], r["ideb_1_a_5"], r.get("ideb_finais"), r.get("ideb_medio"),
              link(r["pnae"], reais(r["pnae"]["medida"])) if r.get("pnae") else None,
              link(r["pnate"], reais(r["pnate"]["medida"])) if r.get("pnate") else None,
@@ -741,21 +747,21 @@ def html_servicos(d):
     secao("sus", "Consultas médicas em atenção primária", 2)
     grafico([r["procedimentos"].get("0301010064") if len(r["meses_sus"]) == 12 else None for r in cres],
             "Consultas registradas por ano. Só anos com os 12 meses; os demais ficam sem coluna", inteiro=True)
-    tabela(["Ano", "Meses", "Consultas", "Pago em atenção básica", "Gasto por consulta registrada"],
+    tabela("Consultas de atenção primária", ["Ano", "Meses", "Consultas", "Pago em atenção básica", "Gasto por consulta registrada"],
            ([r["ano"], len(r["meses_sus"]) or None, r["procedimentos"].get("0301010064"),
              gasto(r, "saude_301"), reais(r["atencao_basica_por_consulta_primaria"])] for r in serie))
     if d["sus"]:
         partes.append(f"<h3>Produção ambulatorial em {ano}</h3>")
         codigos = sorted({k for mes in d["sus"].values() for k in mes})
         nomes = {k: v["nome"].capitalize() for mes in d["sus"].values() for k, v in mes.items()}
-        tabela(["Mês"] + [esc(nomes[k]) for k in codigos],
+        tabela(f"Produção ambulatorial em {ano}", ["Mês"] + [nomes[k] for k in codigos],
                ([m] + [link(mes[k], mes[k]["quantidade"]) if k in mes else None for k in codigos]
                 for m, mes in d["sus"].items()))
 
     secao("quadro", "Quantas pessoas trabalham na Prefeitura?", 0)
     grafico([(r["quadro"] or {}).get("servidores") for r in cres],
             "Servidores na folha de referência de cada ano (a mais recente coletada no ano)", inteiro=True)
-    tabela(["Folha", "Servidores", "Vínculos", "Pessoal e encargos no ano"],
+    tabela("Servidores da Prefeitura", ["Folha", "Servidores", "Vínculos", "Pessoal e encargos no ano"],
            ([r["folha"] or r["ano"], (r["quadro"] or {}).get("servidores"),
              (r["quadro"] or {}).get("vinculos"), gasto(r, "pessoal")] for r in serie))
     for mes, folha in sorted(d["folhas"].items(), reverse=True):
@@ -765,7 +771,7 @@ def html_servicos(d):
             continue
         partes.append(f'<details><summary>{mes} · ver {len(linhas)} cargos</summary>')
         topo = linhas[0][1]["servidores"]
-        tabela(["Cargo", "Pessoas", "Vínculos"],
+        tabela("Pessoas e vínculos por cargo", ["Cargo", "Pessoas", "Vínculos"],
                ([link(v, cargo), f'<meter min="0" max="{topo}" value="{v["servidores"]}"></meter> '
                   f'{v["servidores"]}', v["vinculos"]] for cargo, v in linhas))
         partes.append("</details>")
@@ -802,14 +808,14 @@ def html_servicos(d):
 
     if d.get("iegm"):
         partes.append('<h2 id="iegm">Avaliação de gestão · IEG-M (TCE-SP)</h2>')
-        tabela(["Dimensão", "Conceito"],
+        tabela("Avaliação de gestão municipal", ["Dimensão", "Conceito"],
                ([link(v, v["conta"]), f'<b>{esc(v["conceito"])}</b>'] for v in d["iegm"].values()))
 
     if d.get("protecao_social"):
         ps = d["protecao_social"]
         partes.append(f'<h2 id="social">Proteção social (CadÚnico, Bolsa Família, BPC) · {esc(ps.get("competencia") or "")}</h2>')
         if ps.get("indicadores"):
-            tabela(["Indicador", "Valor"],
+            tabela("Proteção social", ["Indicador", "Valor"],
                    ([link(v, v["conta"]), f'{v["medida"]} {v["unidade"]}'] for v in ps["indicadores"].values()))
         if ps.get("equipamentos"):
             partes.append(f'<p>Unidades e ações no SUAS ({ps["total_equipamentos"]}): '
@@ -825,7 +831,7 @@ def html_servicos(d):
             if cam.get("vereadores"):
                 partes.append(f'<p>Vereadores na legislatura: {len(cam["vereadores"])}.</p>')
             if cam.get("por_ano_tipo"):
-                tabela(["Ano · Tipo de proposição/ato", "Quantidade"],
+                tabela("Atos da Câmara Municipal", ["Ano · Tipo de proposição/ato", "Quantidade"],
                        ([k, v] for k, v in list(cam["por_ano_tipo"].items())[:20]))
         conc = d.get("concursos")
         if conc:
@@ -837,11 +843,11 @@ def html_servicos(d):
             dem = d["demografia"]
             chaves_dom = [k for k in sorted(dem["dados"]) if k.startswith(("urbano_rural_", "alfabetizacao_", "cor_raca_"))]
             if chaves_dom:
-                tabela(["Censo 2022", "Valor"],
+                tabela("Demografia do Censo 2022", ["Censo 2022", "Valor"],
                        ([link(dem["dados"][k], dem["dados"][k]["nome"]),
                          f'{dem["dados"][k]["medida"]} {dem["dados"][k]["unidade"]}'] for k in chaves_dom[:15]))
         if d.get("economia") and d["economia"].get("cempre"):
-            tabela(["CEMPRE · Empresas e emprego", "Último ano", "Valor"],
+            tabela("Empresas e emprego", ["CEMPRE · Empresas e emprego", "Último ano", "Valor"],
                    ([link(v, v["nome"]), v["ano"], f'{v["medida"]} {v["unidade"]}'] for v in d["economia"]["cempre"].values()))
 
     partes.append(f'<p><a href="/api/servicos?ano={ano}">Dados e metodologia em JSON</a></p>')
@@ -1382,7 +1388,7 @@ MONETARIOS = set("""pago pago_confirmado pago_competencia receita_competencia di
 
 
 def rotulo(k):
-    return esc(ROTULOS.get(k, k.replace("_", " ").capitalize().replace(" pct", " (%)")))
+    return ROTULOS.get(k, k.replace("_", " ").capitalize().replace(" pct", " (%)"))
 
 
 def valor_analise(k, v):
@@ -1418,15 +1424,15 @@ def campos_analise(d):
     for k, v in d.items():
         if isinstance(v, list) and (not v or isinstance(v[0], dict)):
             if not v:
-                tabelas.append(f'<p class="meta">{rotulo(k)} · sem registros vinculados</p>')
+                tabelas.append(f'<p class="meta">{esc(rotulo(k))} · sem registros vinculados</p>')
                 continue
             colunas = list(dict.fromkeys(c for r in v for c in r))
-            cab = "".join(f"<th>{rotulo(c)}</th>" for c in colunas)
+            cab = inicio_tabela(rotulo(k), [rotulo(c) for c in colunas])
             linhas = "".join("<tr>"+"".join(f"<td>{valor_analise(c, r.get(c))}</td>" for c in colunas)+"</tr>" for r in v)
-            tabelas.append(f'<details{" open" if len(v) <= 20 else ""}><summary>{rotulo(k)} ({len(v)})</summary>'
-                           f'<div class="rolagem"><table><thead><tr>{cab}</tr></thead><tbody>{linhas}</tbody></table></div></details>')
+            tabelas.append(f'<details{" open" if len(v) <= 20 else ""}><summary>{esc(rotulo(k))} ({len(v)})</summary>'
+                           f'{cab}{linhas}</tbody></table></div></details>')
         else:
-            campos.append(f'<tr><th scope="row">{rotulo(k)}</th><td>{valor_analise(k, v)}</td></tr>')
+            campos.append(f'<tr><th scope="row">{esc(rotulo(k))}</th><td>{valor_analise(k, v)}</td></tr>')
     return ('<table class="valores">'+ "".join(campos) + "</table>" if campos else "") + "".join(tabelas)
 
 
@@ -1489,7 +1495,7 @@ GUIA_RESUMOS = ('<nav aria-label="Consultas"><a href="/analises">Análises</a><a
                 '<a href="/pagamentos">Pagamentos mensais</a><a href="/cobertura">Cobertura dos dados</a></nav>')
 
 
-def tabela_resumo(registros, campos):
+def tabela_resumo(registros, campos, titulo):
     def celula(r, k):
         v = r.get(k)
         if k == "ficha":
@@ -1508,9 +1514,9 @@ def tabela_resumo(registros, campos):
         if isinstance(v, list):
             return esc(", ".join(v)) or "—"
         return esc(v)
-    cab = "".join(f"<th>{esc(t)}</th>" for t in campos.values())
+    cab = inicio_tabela(titulo, campos.values())
     corpo = "".join("<tr>" + "".join(f"<td>{celula(r, k)}</td>" for k in campos) + "</tr>" for r in registros)
-    return f'<div class="rolagem"><table><thead><tr>{cab}</tr></thead><tbody>{corpo}</tbody></table></div>'
+    return f'{cab}{corpo}</tbody></table></div>'
 
 
 def corpo_ficha(d):
@@ -1527,7 +1533,8 @@ def corpo_ficha(d):
     partes.append(f'<h2>Pagamentos identificados · {reais(r["pago"]) or "sem valor disponível"}</h2>')
     partes.append(tabela_resumo([{**r, "valor_homologado": c["valor_homologado"]}],
                   dict(valor_homologado="Homologado", alta="Certeza alta", media="Certeza média",
-                       diferenca="Pago menos homologado", diferenca_alta="Diferença só com certeza alta")))
+                       diferenca="Pago menos homologado", diferenca_alta="Diferença só com certeza alta"),
+                  "Pagamentos e valor homologado"))
     partes.append(f'<p>Exercícios detalhados do TCE · {esc(", ".join(map(str, d["anos_detalhados"])) or "nenhum")}</p>')
     if r["status"] == "acima":
         partes.append("<p><strong>O pagamento vinculado supera o homologado em mais de 1%.</strong> "
@@ -1557,7 +1564,7 @@ def corpo_ficha(d):
             campos["id_registro"] = "Fonte"
         regs = d[k]
         partes.append(f'<details{" open" if 0 < len(regs) <= 6 else ""}><summary>{titulo} ({len(regs)})</summary>')
-        partes.append(tabela_resumo(regs, campos) if regs else "<p>Nenhum registro vinculado nesta publicação.</p>")
+        partes.append(tabela_resumo(regs, campos, titulo) if regs else "<p>Nenhum registro vinculado nesta publicação.</p>")
         partes.append("</details>")
     return "".join(partes)
 
@@ -1592,11 +1599,13 @@ def html_resumo(rota, d, p):
                               f'{ano-1} — {reais(d["anterior"])} · {ano} — {reais(d["comparavel"])}{var}</p>')
             partes.append(tabela_resumo([dict(r, pago=r["centavos"]/100) for r in d["serie"]
                                          if r["mes"].startswith(str(ano))],
-                                        dict(mes="Mês", pago="Pago", ultima_data="Último pagamento")))
+                                        dict(mes="Mês", pago="Pago", ultima_data="Último pagamento"),
+                                        f"Totais mensais de {ano}"))
             if d["areas_arquivo_anual"]:
                 partes.append("<details><summary>Por área no arquivo anual do TCE</summary>"
                               "<p>Fonte separada, sujeita a revisões. Não some estes valores aos mensais.</p>"
-                              + tabela_resumo(d["areas_arquivo_anual"], dict(funcao="Área", pago="Pago")) + "</details>")
+                              + tabela_resumo(d["areas_arquivo_anual"], dict(funcao="Área", pago="Pago"),
+                                              "Pagamentos por área no arquivo anual do TCE") + "</details>")
             campos = dict(mes="Mês", orgao="Órgão", fornecedor="Fornecedor", documento="Documento",
                           eventos="Pagamentos", pago="Pago", id_registro="Exemplo")
         else:
@@ -1605,7 +1614,7 @@ def html_resumo(rota, d, p):
                           primeira="De", ultima="Até", lacunas="Sem registro", coleta="Coleta", id_registro="Exemplo")
         partes.append(f'<p>{d["total"]} resultados · página {d["pagina"]}</p>')
         if d["registros"]:
-            partes.append(tabela_resumo(d["registros"], campos))
+            partes.append(tabela_resumo(d["registros"], campos, titulo))
         for n, texto in ((d["pagina"]-1, "Anterior"), (d["pagina"]+1, "Próxima")):
             if 0 < n and (n-1)*d["limite"] < d["total"]:
                 partes.append(f'<a href="{esc(qs(p, pagina=n))}">{texto}</a> ')
