@@ -160,6 +160,11 @@ def filtros_registros(p):
         if termo_e_cpf(t):
             raise ValueError("busca por CPF completo não é permitida; o acervo mostra CPF só mascarado")
     for termo in termos:
+        formatos = resumos.formatos_cnpj(termo)
+        if formatos:
+            w.append("(r.busca LIKE ? OR r.busca LIKE ?)")
+            a.extend(like(doc) for doc in formatos)
+            continue
         num = _NUMERO_BUSCA.fullmatch(termo)
         if num and numero_normalizado(num[1], num[2]):
             # 83/2021, 083/2021 e 83/21 são o mesmo número: as coletas guardam a forma #83/2021# na busca

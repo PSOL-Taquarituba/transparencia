@@ -40,6 +40,16 @@ def _db(teste):
 
 
 class TestExportacaoBusca(unittest.TestCase):
+    def test_busca_geral_encontra_cnpj_nos_dois_formatos(self):
+        con = _db(self)
+        docs = ["05.340.639/0001-30", "05340639000130", "05340639000131"]
+        _rodar(con, [(doc, dict(titulo="Merenda", fornecedor_documento=doc)) for doc in docs],
+               fonte="pncp_contratos")
+        for doc in docs[:2]:
+            self.assertEqual(servidor.buscar_registros(con, {"q": doc}, 50)[0], 2)
+            self.assertEqual(servidor.buscar_registros(con, {"q": "merenda " + doc}, 50)[0], 2)
+            self.assertEqual(servidor.buscar_registros(con, {"q": "outro " + doc}, 50)[0], 0)
+
     def test_formulario_preserva_recorte_da_busca(self):
         p = dict(ano="2024", orgao="Educação & Saúde", pessoa='A "B"', evento="Valor Pago",
                  escopo="2024-05", valor_min="0", valor_max="10,00", desde="2024-05",
