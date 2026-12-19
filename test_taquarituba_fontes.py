@@ -4,6 +4,7 @@ import io
 import json
 import sqlite3
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from acervo import banco
@@ -22,6 +23,34 @@ from acervo.taquarituba_fontes import (
     SinisaDrenagem,
     TCEIegm,
 )
+
+
+class TestColetaItens(unittest.TestCase):
+    def baixar(self, respostas):
+        from acervo import taquarituba_fontes as t
+        compra = dict(anoCompra=2024, sequencialCompra=10)
+        with patch.object(t.banco, "ARQUIVO_BANCO") as db, patch.object(t.time, "sleep"), \
+             patch.object(t, "paginar_pncp", side_effect=[[compra], [], [], []]), \
+             patch.object(t, "baixar_url", side_effect=respostas):
+            db.is_file.return_value = False
+            return json.loads(PNCPItens().baixar("2024-03"))
+
+    def test_paginas_de_itens(self):
+        inicio = json.dumps([{"numeroItem": i} for i in range(1, 101)]).encode()
+        with self.assertRaisesRegex(ValueError, "item 1 repetido"):
+            self.baixar([inicio, b'[{"numeroItem":1}]'])
+        for fim in (b"", b'[{}]', b'[{"numeroItem":null}]'):
+            with self.subTest(fim=fim), self.assertRaises(ValueError):
+                self.baixar([inicio, fim])
+        self.assertEqual(len(self.baixar([inicio, None])), 100)
+        self.assertEqual(len(self.baixar([inicio, b'[{"numeroItem":101}]'])), 101)
+
+    def test_resultado_anunciado(self):
+        item = b'[{"numeroItem":1,"temResultado":true}]'
+        for resposta in (None, b"", b"[]", b"{}"):
+            with self.subTest(resposta=resposta), self.assertRaisesRegex(ValueError, "resultado anunciado"):
+                self.baixar([item, resposta])
+        self.assertEqual(len(self.baixar([item, b'[{"id":1},{"id":2}]'])[0]["resultados"]), 2)
 
 
 def _db_memoria():

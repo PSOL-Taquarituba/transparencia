@@ -940,20 +940,27 @@ class PNCPItens:
             s = c.get("sequencialCompra")
             if not a or not s:
                 continue
-            lista, pg = [], 1
+            lista, pg, numeros = [], 1, set()
             while True:
                 time.sleep(0.15)
                 b_it = baixar_url(f"{PNCP_API}/pncp/v1/orgaos/{CNPJ_PREFEITURA}/compras/{a}/{s}/itens",
                                   params={"pagina": pg, "tamanhoPagina": 100}, tentativas=3, timeout=45)
-                if not b_it:
+                if b_it is None:
                     break
+                if not b_it:
+                    raise ValueError(f"PNCP: resposta vazia na compra {a}/{s}, página {pg}")
                 lote = json.loads(b_it.decode("utf-8"))
                 if not isinstance(lote, list):
                     raise ValueError(f"PNCP: itens da compra {a}/{s} em formato inesperado")
                 if not lote:
                     break
-                if pg > 1 and lote == lista[-len(lote):]:
-                    raise ValueError(f"PNCP: página de itens repetida na compra {a}/{s}")
+                for item in lote:
+                    numero = item.get("numeroItem") if isinstance(item, dict) else None
+                    if type(numero) is not int or numero < 1:
+                        raise ValueError(f"PNCP: número de item inválido na compra {a}/{s}, página {pg}")
+                    if numero in numeros:
+                        raise ValueError(f"PNCP: item {numero} repetido na compra {a}/{s}, página {pg}")
+                    numeros.add(numero)
                 lista.extend(lote)
                 if len(lote) < 100:
                     break
@@ -964,12 +971,10 @@ class PNCPItens:
                     time.sleep(0.1)
                     num_it = it.get("numeroItem")
                     b_r = baixar_url(f"{PNCP_API}/pncp/v1/orgaos/{CNPJ_PREFEITURA}/compras/{a}/{s}/itens/{num_it}/resultados",
-                                     tentativas=2, timeout=30)
-                    if b_r:
-                        res_lista = json.loads(b_r.decode("utf-8"))
-                        if not isinstance(res_lista, list):
-                            raise ValueError(f"PNCP: resultados do item {a}/{s}/{num_it} em formato inesperado")
-                        resultados = res_lista
+                                     tentativas=2, timeout=30, aceitar_404=False)
+                    resultados = json.loads(b_r.decode("utf-8")) if b_r else None
+                    if not isinstance(resultados, list) or not resultados:
+                        raise ValueError(f"PNCP: resultado anunciado e não recebido para o item {a}/{s}/{num_it}")
                 # Um item pode ter mais de um resultado (quantidade rateada entre fornecedores): guarda todos.
                 saida.append({
                     "compra": c,
