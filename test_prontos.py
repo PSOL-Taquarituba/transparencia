@@ -184,6 +184,25 @@ class TestProntos(unittest.TestCase):
         self.assertEqual(b["titulo"], "/compras?ano=2025")
         self.assertEqual(b["fontes"], "/transparencia/compras?ano=2025")
 
+    def test_head_disponivel_com_downloads_ocupados(self):
+        rota = "/transparencia/dados/analises.zip"
+        dados, cabecalho = self.get(rota)
+        vagas = threading.BoundedSemaphore(2)
+        with patch.object(servidor, "VAGAS_DOWNLOAD", vagas), vagas, vagas:
+            pedido = urllib.request.Request(self.base + rota, method="HEAD")
+            with urllib.request.urlopen(pedido, timeout=5) as resposta:
+                self.assertEqual(resposta.status, 200)
+                self.assertEqual(resposta.read(), b"")
+                self.assertEqual(int(resposta.headers["Content-Length"]), len(dados))
+                for campo in ("Content-Type", "Content-Disposition", "Cache-Control"):
+                    self.assertEqual(resposta.headers[campo], cabecalho[campo])
+            with self.assertRaises(urllib.error.HTTPError) as erro:
+                self.get(rota)
+            self.assertEqual(erro.exception.code, 503)
+            self.assertGreater(int(erro.exception.headers["Retry-After"]), 0)
+            erro.exception.close()
+        self.assertEqual(self.get(rota)[0], dados)
+
     def test_downloads_conferem_com_dicionario_e_pagina(self):
         for prefixo in ("", "/transparencia"):
             dl = json.loads(self.get(prefixo + "/api/dados")[0])["download"]

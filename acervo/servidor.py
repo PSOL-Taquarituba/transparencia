@@ -2079,10 +2079,10 @@ class Manipulador(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(dados)
 
-    def json(self, obj, status=200):
+    def json(self, obj, status=200, *, extra=None):
         # Mascara campo a campo (e não o texto do JSON) para não tocar em números.
         self.enviar(status, json.dumps(mascarar_obj(obj), ensure_ascii=False, indent=1),
-                    "application/json; charset=utf-8", mascarado=True)
+                    "application/json; charset=utf-8", extra=extra, mascarado=True)
 
     def do_HEAD(self):
         self.do_GET()
@@ -2146,16 +2146,23 @@ class Manipulador(BaseHTTPRequestHandler):
             VAGAS.release()
 
     def baixar_publico(self, caminho):
-        """Download do banco público, fora das vagas das páginas: até DOWNLOADS_SIMULTANEOS por vez."""
+        """Reserva uma vaga apenas para transferências com corpo. HEAD só lê os metadados."""
         arq = publico.pasta() / caminho.rsplit("/", 1)[1]
-        if not arq.exists():
-            return self.json({"erro": "o banco público ainda não foi gerado neste servidor"}, 503)
-        if not VAGAS_DOWNLOAD.acquire(blocking=False):
-            return self.json({"erro": "muitos downloads ao mesmo tempo; tente de novo em instantes"}, 503)
+        vagas = VAGAS_DOWNLOAD if self.command != "HEAD" else None
+        if vagas is not None and not vagas.acquire(blocking=False):
+            return self.json({"erro": "muitos downloads ao mesmo tempo; tente de novo em instantes"},
+                             503, extra={"Retry-After": "10"})
         arquivo = None
         try:
-            arquivo = arq.open("rb")
-            tamanho = os.fstat(arquivo.fileno()).st_size
+            try:
+                if vagas is None:
+                    tamanho = arq.stat().st_size
+                else:
+                    arquivo = arq.open("rb")
+                    tamanho = os.fstat(arquivo.fileno()).st_size
+            except OSError:
+                return self.json({"erro": "arquivo temporariamente indisponível"}, 503,
+                                 extra={"Retry-After": "60"})
             self.send_response(200)
             self.send_header("Content-Type", {".gz": "application/gzip", ".zip": "application/zip"}.get(arq.suffix, "application/vnd.sqlite3"))
             self.send_header("Content-Length", str(tamanho))
@@ -2164,7 +2171,7 @@ class Manipulador(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
-            if self.command != "HEAD":
+            if arquivo is not None:
                 while bloco := arquivo.read(1 << 20):
                     self.wfile.write(bloco)
         except (BrokenPipeError, ConnectionResetError):
@@ -2172,7 +2179,8 @@ class Manipulador(BaseHTTPRequestHandler):
         finally:
             if arquivo is not None:
                 arquivo.close()
-            VAGAS_DOWNLOAD.release()
+            if vagas is not None:
+                vagas.release()
 
     def servir_pronto(self, caminho, p):
         api = caminho.startswith("/api/")
