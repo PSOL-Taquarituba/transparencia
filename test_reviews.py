@@ -156,7 +156,7 @@ class TestColetaIncompleta(unittest.TestCase):
         self.assertEqual(len(_sem_copias([("p-1", {"x": 1}), ("p-1", {"x": 1})])), 1)
 
         def pagina(url, params=None, **kw):
-            return json.dumps({"data": [{"n": params["pagina"]}], "totalRegistros": 3,
+            return json.dumps({"data": [{"numeroControlePNCP": str(params["pagina"])}], "totalRegistros": 3,
                                "paginasRestantes": 2 - params["pagina"]}).encode()
         with mock.patch("acervo.novas_fontes.baixar_url", side_effect=pagina):
             with self.assertRaisesRegex(ValueError, "anunciou 3"):

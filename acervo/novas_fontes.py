@@ -188,6 +188,8 @@ def paginar_pncp(endpoint, params, base=f"{PNCP_API}/consulta/v1"):
     pela própria API: página que falta ou que vem repetida vira erro, não período incompleto gravado."""
     out, pag, anunciado = [], 1, None
     vistas = set()
+    controles = set()
+    campo = "numeroControlePNCPAta" if endpoint == "atas" else "numeroControlePNCP"
     while True:
         b = baixar_url(f"{base}/{endpoint}", {**params, "pagina": pag, "tamanhoPagina": 50},
                        aceitar_404=False)
@@ -202,6 +204,17 @@ def paginar_pncp(endpoint, params, base=f"{PNCP_API}/consulta/v1"):
         if assinatura in vistas:
             raise ValueError(f"PNCP: página repetida em {endpoint}")
         vistas.add(assinatura)
+        if j.get("numeroPagina", pag) != pag:
+            raise ValueError(f"PNCP: página diferente da solicitada em {endpoint}, esperada {pag}")
+        # Uma página pode repetir apenas parte da anterior e ainda fechar o total anunciado.
+        for registro in j["data"]:
+            controle = registro.get(campo) if isinstance(registro, dict) else None
+            if not isinstance(controle, str) or not controle.strip():
+                raise ValueError(f"PNCP: registro sem {campo} em {endpoint}, página {pag}")
+            controle = controle.strip()
+            if controle in controles:
+                raise ValueError(f"PNCP: controle repetido em {endpoint}, página {pag}: {controle}")
+            controles.add(controle)
         if anunciado is not None and j.get("totalRegistros", anunciado) != anunciado:
             raise ValueError(f"PNCP: total mudou durante a consulta em {endpoint}")
         if anunciado is None and isinstance(j.get("totalRegistros"), int):

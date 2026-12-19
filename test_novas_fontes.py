@@ -59,11 +59,27 @@ class TestColetaHTTP(unittest.TestCase):
     @patch("acervo.novas_fontes.baixar_url")
     def test_pncp_pagina_repetida_ou_ausente(self, baixar):
         from acervo.novas_fontes import paginar_pncp
-        primeira = b'{"data":[{"id":1}],"totalRegistros":2,"paginasRestantes":1}'
-        for fim in (None, b"", b"{}", b'{"data":[{"id":1}],"paginasRestantes":0}'):
+        primeira = b'{"data":[{"numeroControlePNCPAta":"A"}],"totalRegistros":2,"paginasRestantes":1}'
+        for fim in (None, b"", b"{}", b'{"data":[{"numeroControlePNCPAta":"A"}],"paginasRestantes":0}'):
             baixar.side_effect = [primeira, fim]
             with self.subTest(fim=fim), self.assertRaises(ValueError):
                 paginar_pncp("atas", {})
+
+    @patch("acervo.novas_fontes.baixar_url")
+    def test_pncp_sobreposicao_parcial(self, baixar):
+        from acervo.novas_fontes import paginar_pncp
+        def pagina(n, *ids):
+            return json.dumps(dict(numeroPagina=n, totalRegistros=4, paginasRestantes=2-n,
+                                   data=[{"numeroControlePNCP": i} for i in ids])).encode()
+        primeira = pagina(1, "A", "B")
+        for fim, erro in [(pagina(2, "B", "C"), "controle repetido"),
+                          (pagina(2, "C", ""), "registro sem"),
+                          (pagina(1, "C", "D"), "diferente da solicitada")]:
+            baixar.side_effect = [primeira, fim]
+            with self.subTest(erro=erro), self.assertRaisesRegex(ValueError, erro):
+                paginar_pncp("contratos", {})
+        baixar.side_effect = [primeira, pagina(2, "C", "D")]
+        self.assertEqual(len(paginar_pncp("contratos", {})), 4)
 
     @patch("acervo.novas_fontes.time.sleep")
     @patch("acervo.novas_fontes.urllib.request.urlopen")
