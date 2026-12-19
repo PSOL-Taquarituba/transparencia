@@ -1050,6 +1050,12 @@ def html_painel(d):
     t = d["totais"]
     n = len(d["meses_comuns"])
     corpo.append(f"<h2>Quanto entrou e quanto foi pago · {n} de 12 meses comparáveis</h2>")
+    if 0 < n < 12:
+        corpo.append(f'<p><strong>Totais parciais de {ano}.</strong> Meses incluídos · '
+                     + ", ".join(mes_br(m) for m in d["meses_comuns"]) + '.</p>')
+    if n < 12:
+        corpo.append('<p class="sub">A ausência de dados não indica valor zero. '
+                     '<a href="/atualizacoes">Conferir a cobertura das coletas</a>.</p>')
     if t:
         corpo.append(f'<p>Entraram <b>{reais(t["receita"])}</b> e foram pagos <b>{reais(t["pago"])}</b>.</p>')
         if t["pago_por_habitante"] is not None:
@@ -1095,12 +1101,13 @@ def html_painel(d):
             corpo.append(f'<div>{nome} · de {reais(par["anterior"])} para '
                          f'<b>{reais(par["atual"])}{variacao}</b></div>')
     corpo.append("</div>")
-    if any(m["receita"] is not None or m["pago"] is not None for m in d["meses"]):
+    if any(m["receita"] is not None or m["pago"] is not None
+           or "valor_ausente" in m.get("situacao", {}).values() for m in d["meses"]):
         corpo.append('<h2>Mês a mês e ano a ano</h2><div class="par"><div>' + graficos.colunas(
             [m["mes"][5:] for m in d["meses"]],
             [("Receita", [m["receita"] for m in d["meses"]]), ("Pago", [m["pago"] for m in d["meses"]])],
             dinheiro=True, legenda=f"Receita e pagamentos por mês de {ano}", tabela=False))
-        corpo.append("""<p class="sub">Mês sem coluna é mês sem dado válido, não zero.
+        corpo.append("""<p class="sub">Confira os valores abaixo para distinguir zero de dados ausentes.
             Clique nos valores abaixo para conferir os registros. Meses com lacunas ficam fora dos totais.</p></div>"""
                      + graf_anual + '</div><div class="grade">')
         graf_anual = ""
@@ -1111,10 +1118,13 @@ def html_painel(d):
                     ("receita", "Receita", "tce_receitas"),
                     ("pago", "Pago", "tce_despesas&amp;evento=Valor+Pago")):
                 v = m[k]
-                if v is None:
-                    corpo.append(f'<div class="sub">{nome} · sem dados válidos</div>')
-                    continue
                 url = f"/busca?escopo={mes}&amp;fonte={filtro}"
+                if v is None:
+                    if m.get("situacao", {}).get(k) == "valor_ausente":
+                        corpo.append(f'<div class="sub">{nome} · <a href="{url}">há registros sem valor informado</a></div>')
+                    else:
+                        corpo.append(f'<div class="sub">{nome} · sem registros no acervo</div>')
+                    continue
                 corpo.append(f'<div>{nome} · <a href="{url}">{reais(v)}</a></div>')
             corpo.append("</div>")
         corpo.append("</div>")

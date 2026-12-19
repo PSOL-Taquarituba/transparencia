@@ -52,8 +52,11 @@ def serie_anual(con):
         meses[mes]["receita" if fonte == "tce_receitas" else "pago"] = centavos
     anos = defaultdict(list)
     for mes, v in meses.items():
+        if not "01" <= mes[5:] <= "12":
+            continue
+        validos = anos[mes[:4]]
         if v.get("receita") is not None and v.get("pago") is not None:
-            anos[mes[:4]].append(v)
+            validos.append(v)
     completos = [{"ano": a, "receita": sum(v["receita"] for v in vs) / 100,
                   "pago": sum(v["pago"] for v in vs) / 100}
                  for a, vs in sorted(anos.items()) if len(vs) == 12]
@@ -117,8 +120,11 @@ def painel(con, ano=None, *, serie=None):
     for i in range(1, 13):
         mes = f"{ano}-{i:02d}"
         r, p = valores[mes].get("receita"), valores[mes].get("pago")
+        situacao = {k: ("sem_registros" if k not in valores[mes] else
+                        "valor_ausente" if valores[mes][k] is None else "disponivel")
+                    for k in ("receita", "pago")}
         meses.append({"mes": mes, "receita": None if r is None else r / 100,
-                      "pago": None if p is None else p / 100})
+                      "pago": None if p is None else p / 100, "situacao": situacao})
         if r is not None and p is not None:
             comuns.append(mes)
             receita += r
@@ -145,7 +151,8 @@ def painel(con, ano=None, *, serie=None):
             "ibge": cidade, "populacao": populacao, "ipca": ipca_row[0] if ipca_row else None, "pib_real": pib_real,
             "meses": meses,
             "meses_comuns": comuns, "totais": totais,
-            "metodo": "Meses com dados dos dois lados. Receitas após deduções e apenas Valor Pago "
+            "metodo": "Totais por competência do TCE, apenas nos meses com valores nas duas séries. "
+                      "Uma linha sem valor impede somar a série naquele mês. Receitas após deduções e apenas Valor Pago "
                       "do TCE, incluindo previdência e Câmara. Pode haver transferências internas. "
                       "A presença de registros não garante fechamento contábil. "
                       "População do mesmo ano, com preferência pelo Censo. PIB nominal em reais."}

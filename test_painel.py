@@ -41,6 +41,8 @@ class TestPainel(unittest.TestCase):
         self.assertIsNone(d["totais"]["pago_por_habitante"])
         self.assertEqual(d["comparacao_nominal"]["pago"]["variacao_pct"], 100)
         self.assertIn("evento=Valor+Pago", html_painel(d))
+        self.assertIn("Meses incluídos · 01/2026, 02/2026.", html_painel(d))
+        self.assertEqual(d["meses"][2]["situacao"], {"receita": "disponivel", "pago": "sem_registros"})
 
     def test_lacunas(self):
         self.incluir("2025-01", None)
@@ -48,8 +50,25 @@ class TestPainel(unittest.TestCase):
         d = painel(self.con)
         self.assertIsNone(d["totais"])
         self.assertEqual(d["meses"][0]["pago"], 0)
+        self.assertEqual(d["serie_anual_anos_incompletos"], {"2025": 0})
+        self.assertEqual(d["meses"][0]["situacao"], {"receita": "valor_ausente", "pago": "disponivel"})
+        self.assertEqual(d["meses"][1]["situacao"]["receita"], "sem_registros")
+        texto = html_painel(d)
+        self.assertIn("há registros sem valor informado", texto)
+        self.assertIn("sem registros no acervo", texto)
+        self.assertIn("R$ 0,00", texto)
         with self.assertRaises(ValueError):
             painel(self.con, "ano")
+
+    def test_mes_invalido_nao_completa_ano(self):
+        for numero in (*range(1, 12), 13):
+            mes = f"2025-{numero:02d}"
+            self.incluir(mes, 10)
+            self.incluir(mes, 5, "Valor Pago")
+        d = painel(self.con, "2025")
+        self.assertEqual(d["serie_anual"], [])
+        self.assertEqual(d["serie_anual_anos_incompletos"], {"2025": 11})
+        self.assertEqual(len(d["meses_comuns"]), 11)
 
     def test_pib(self):
         local = {"localidade": {"id": "3553807"}, "serie": {"2023": "123"}}
