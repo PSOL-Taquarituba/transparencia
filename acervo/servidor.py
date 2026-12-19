@@ -148,6 +148,8 @@ def filtros_registros(p):
     rem = p.get("removidos", "0")
     if rem in ("0", "1"):
         w.append("r.removido = ?"); a.append(int(rem))
+    elif rem != "todos":
+        raise ValueError("Use removidos=0 para ativos, removidos=1 para removidos ou removidos=todos.")
     q = p.get("q", "")
     if len(q) > BUSCA_MAX_CARACTERES:
         raise ValueError(f"busca longa demais: até {BUSCA_MAX_CARACTERES} caracteres")

@@ -673,6 +673,33 @@ class TestSiteDePontaAPonta(unittest.TestCase):
         self.assertIn("default-src 'none'", h["Content-Security-Policy"])
         self.assertEqual(h["X-Content-Type-Options"], "nosniff")
 
+    def test_busca_e_downloads_mesma_pagina_com_prefixo(self):
+        with mock.patch.object(servidor, "POR_PAGINA", 1):
+            status, _, corpo = self.get("/transparencia/busca?fonte=pncp_licitacoes&pagina=2&ordem=-valor&valor_max=25")
+            self.assertEqual(status, 200)
+            ids = re.findall(r'href="/transparencia/registro/(\d+)"', corpo)
+            self.assertEqual(ids, [str(self.id_p1)])
+            links = re.findall(r'href="(/transparencia/api/registros\?[^"]+)"', corpo)
+            self.assertEqual(len(links), 2)
+            for link in links:
+                st, cabecalho, dados = self.get(html.unescape(link))
+                self.assertEqual(st, 200)
+                if "formato=csv" in link:
+                    self.assertIn("text/csv", cabecalho["Content-Type"])
+                    linhas = csv.DictReader(io.StringIO(dados.lstrip("\ufeff")))
+                else:
+                    self.assertIn("application/json", cabecalho["Content-Type"])
+                    linhas = json.loads(dados)["registros"]
+                self.assertEqual([str(r["id"]) for r in linhas], ids)
+                self.assertNotIn(CPF, dados)
+
+    def test_removidos_invalido_nao_amplia_consulta(self):
+        for rota in ("/busca?", "/api/registros?", "/api/registros?formato=csv&", "/api/resumo?"):
+            with self.subTest(rota=rota):
+                st, _, corpo = self.get(rota + "removidos=false")
+                self.assertEqual(st, 400)
+                self.assertIn("removidos=0", corpo)
+
     def test_json_e_csv_sem_cpf(self):
         for c in ("/api/registros?fonte=pncp_licitacoes", f"/api/registros/{self.id_p1}",
                   "/api/resumo?fonte=pncp_licitacoes&agrupar=pessoa", "/api/registros?fonte=pncp_licitacoes&formato=csv",
