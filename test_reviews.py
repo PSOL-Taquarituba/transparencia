@@ -3,7 +3,12 @@
 Cada classe cita o apontamento: C = Codex, L = Lead, P = descoberta própria (IDs de IMPLEMENTACAO-REVIEWS.md).
 Tudo roda em banco em memória ou em pasta temporária: nada toca dados/ nem a rede.
 """
+import csv
+import html
+import io
 import json
+import re
+import urllib.parse
 import sqlite3
 import tempfile
 import threading
@@ -32,6 +37,37 @@ def _db(teste):
     con.executescript(banco.ESQUEMA)
     teste.addCleanup(con.close)
     return con
+
+
+class TestExportacaoBusca(unittest.TestCase):
+    def test_pagina_final_tem_mesmos_ids_no_html_json_csv(self):
+        con = _db(self)
+        _rodar(con, _itens(servidor.POR_PAGINA + 3), fonte="pncp_licitacoes")
+        p = {"pagina": "2", "limite": "500", "formato": "csv", "q": "Item",
+             "fonte": "pncp_licitacoes", "ordem": "valor"}
+        corpo = servidor.lista_html(con, p)
+        ids = re.findall(r'href="/registro/(\d+)"', corpo)
+        self.assertEqual(len(ids), 3)
+        links = re.findall(r'href="/api/registros\?([^"]+)"', corpo)
+        self.assertEqual(len(links), 2)
+        for link, formato in zip(links, [None, "csv"]):
+            params = dict(urllib.parse.parse_qsl(html.unescape(link)))
+            self.assertEqual(params.get("formato"), formato)
+            for k in ("q", "fonte", "ordem", "pagina"):
+                self.assertEqual(params[k], p[k])
+            linhas = servidor.buscar_registros(con, params, int(params["limite"]))[3]
+            self.assertEqual(ids, [str(r["id"]) for r in linhas])
+
+    def test_csv_preserva_identidade_do_acervo_e_da_origem(self):
+        pedido = mock.Mock()
+        dados = {"id": "externo", "dados_id": "outro", "fonte": "origem", "removido_na_origem": 1}
+        servidor.Manipulador.csv(pedido, [{"id": 42, "fonte": "camara_proposicoes", "removido": 0,
+                                           "dados": json.dumps(dados)}])
+        leitor = csv.DictReader(io.StringIO(pedido.enviar.call_args.args[1].lstrip("\ufeff")))
+        self.assertEqual(len(leitor.fieldnames), len(set(leitor.fieldnames)))
+        self.assertEqual(next(leitor), {"id": "42", "fonte": "camara_proposicoes", "removido_na_origem": "0",
+                                        "dados_dados_id": "externo", "dados_id": "outro", "dados_fonte": "origem",
+                                        "dados_removido_na_origem": "1"})
 
 
 class Falsa:

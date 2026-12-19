@@ -543,9 +543,10 @@ def lista_html(con, p, fonte=None):
     nav += f"<span>página {pag} de {paginas}</span>"
     if pag < paginas:
         nav += f'<a href="{qs(p, pagina=pag + 1)}">próxima →</a>'
-    api = "/api/registros" + qs(p, limite=POR_PAGINA)
-    csvq = "/api/registros" + qs({**p, "formato": "csv", "limite": LIMITE_MAX})
-    nav += f'· <a href="{esc(api)}">ver em JSON</a> · <a href="{esc(csvq)}">baixar CSV</a></div>'
+    # O deslocamento da API depende do tamanho da página, inclusive no CSV.
+    api = "/api/registros" + qs(p, pagina=pag, limite=POR_PAGINA, formato=None)
+    csvq = "/api/registros" + qs(p, pagina=pag, limite=POR_PAGINA, formato="csv")
+    nav += f'· <a href="{esc(api)}">ver esta página em JSON</a> · <a href="{esc(csvq)}">baixar CSV desta página</a></div>'
     mostra_soma = soma is not None and (p.get("fonte") == "tce_receitas" or p.get("evento") == "Valor Pago")
     resumo_txt = (f"<p class='sub'>{total:,} itens".replace(",", ".")
                   + (f" · soma dos valores: {reais(soma)}" if mostra_soma else "")
@@ -2326,11 +2327,22 @@ class Manipulador(BaseHTTPRequestHandler):
     def csv(self, linhas):
         buf = io.StringIO()
         dados = [mascarar_obj(json.loads(r["dados"])) for r in linhas]      # campo a campo, como no JSON
-        campos = ["id", "fonte", "removido_na_origem"] + sorted({k for d in dados for k in d})
+        campos = ["id", "fonte", "removido_na_origem"]
+        originais = {k for d in dados for k in d}
+        nomes = {}
+        for k in sorted(originais):
+            nome = k
+            if k in campos:
+                nome = "dados_" + k
+                while nome in originais or nome in campos:
+                    nome = "dados_" + nome
+            nomes[k] = nome
+            campos.append(nome)
         w = csv.DictWriter(buf, fieldnames=campos, extrasaction="ignore")
         w.writeheader()
         for r, d in zip(linhas, dados):
-            w.writerow({"id": r["id"], "fonte": r["fonte"], "removido_na_origem": r["removido"], **d})
+            w.writerow({"id": r["id"], "fonte": r["fonte"], "removido_na_origem": r["removido"],
+                        **{nomes[k]: v for k, v in d.items()}})
         self.enviar(200, "﻿" + buf.getvalue(), "text/csv; charset=utf-8",
                     {"Content-Disposition": 'attachment; filename="acervo.csv"'}, mascarado=True)
 
