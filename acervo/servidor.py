@@ -184,6 +184,14 @@ def filtros_registros(p):
         w.append("r.data >= ?"); a.append(desde)
     if ate:
         w.append("r.data <= ?"); a.append(ate)
+    if p.get("cnpj"):
+        cnpj = re.sub(r"[./\s-]", "", p["cnpj"])
+        if not re.fullmatch(r"[0-9]{14}", cnpj):
+            raise ValueError("Informe os 14 dígitos do CNPJ do fornecedor.")
+        w.append("EXISTS (SELECT 1 FROM versoes doc WHERE doc.hash=r.hash AND "
+                 "replace(replace(replace(replace(json_extract(doc.dados, '$.fornecedor_documento'), "
+                 "'.', ''), '/', ''), '-', ''), ' ', '') = ?)")
+        a.append(cnpj)
     if p.get("evento"):
         w.append("EXISTS (SELECT 1 FROM versoes v2 WHERE v2.hash=r.hash AND json_extract(v2.dados, '$.evento') = ?)")
         a.append(p["evento"])
@@ -544,7 +552,7 @@ def form_filtros(p, fonte=None):
     status = "".join(f'<option value="{k}"{" selected" if p.get("removidos", "0") == k else ""}>{n}</option>'
                      for k, n in (("0", "ativos"), ("todos", "ativos e removidos"), ("1", "somente removidos")))
     campos = (("ano", "Ano"), ("orgao", "Órgão"), ("pessoa", "Fornecedor ou contratado"),
-              ("escopo", "Escopo da coleta"), ("evento", "Evento"))
+              ("cnpj", "CNPJ do fornecedor"), ("escopo", "Escopo da coleta"), ("evento", "Evento"))
     aberto = " open" if any(p.get(k) for k, _ in campos) else ""
     extras = "".join(f'<label>{titulo}<input name="{k}" value="{esc(p.get(k))}"></label>' for k, titulo in campos)
     return f"""<form class="filtros" method="get">
@@ -1643,13 +1651,11 @@ def html_compras(d):
              ("Contratado", [r["valor_contratado"] for r in com_pncp])],
             dinheiro=True, legenda="Valores no PNCP por ano. O PNCP só cobre o município a partir da adesão, "
                                    "então anos antigos baixos não indicam menos compras", tabela=False) + "</div>")
-        partes.append('<div style="overflow:auto"><table>'
-                      '<thead><tr><th>Ano</th><th class="n">Licitações</th><th class="n">Homologado</th>'
-                      '<th class="n">Contratos</th><th class="n">Contratado</th><th class="n">Atas</th>'
-                      '<th class="n">Aditivos</th><th class="n">Portal local</th></tr></thead><tbody>')
+        partes.append(inicio_tabela("Compras por ano", ["Ano", "Licitações", "Homologado", "Contratos",
+                                                       "Contratado", "Atas", "Aditivos", "Portal local"]))
         for r in d["serie"]:
             sem_c = f' <span class="meta">({r["contratos_sem_valor"]} sem valor)</span>' if r.get("contratos_sem_valor") else ""
-            partes.append(f'<tr><td><a href="?ano={r["ano"]}">{r["ano"]}</a></td><td class="n">{r["licitacoes"]}</td>'
+            partes.append(f'<tr><th scope="row"><a href="?ano={r["ano"]}">{r["ano"]}</a></th><td class="n">{r["licitacoes"]}</td>'
                           f'<td class="n">{reais(r["valor_homologado"]) or "—"}</td><td class="n">{r["contratos"]}</td>'
                           f'<td class="n">{reais(r["valor_contratado"]) or "—"}{sem_c}</td><td class="n">{r["atas"]}</td>'
                           f'<td class="n">{r["aditivos"]}</td><td class="n">{r["licitacoes_portal"]}</td></tr>')
@@ -1657,22 +1663,24 @@ def html_compras(d):
                       'homologado (as demais costumam estar em andamento, desertas ou fracassadas). “—” indica que '
                       'nenhuma tinha valor, não zero. Aditivos contam no ano do termo.</p>')
     if d["modalidades"]:
-        partes.append(f'<h2>Modalidades em {esc(ano)}</h2><table><thead><tr><th>Modalidade</th><th class="n">Processos</th>'
-                      '<th class="n">Estimado</th><th class="n">Homologado</th></tr></thead><tbody>')
+        partes.append(f'<h2>Modalidades em {esc(ano)}</h2>')
+        partes.append(inicio_tabela(f"Modalidades em {ano}", ["Modalidade", "Processos", "Estimado", "Homologado"]))
         for m in d["modalidades"]:
-            partes.append(f'<tr><td>{esc(m["modalidade"])}</td><td class="n">{m["licitacoes"]}</td>'
+            partes.append(f'<tr><th scope="row">{esc(m["modalidade"])}</th><td class="n">{m["licitacoes"]}</td>'
                           f'<td class="n">{reais(m["valor_estimado"]) or "—"}</td><td class="n">{reais(m["valor_homologado"]) or "—"}</td></tr>')
-        partes.append('</tbody></table>')
+        partes.append('</tbody></table></div>')
     if d["fornecedores"]:
-        partes.append(f'<h2>Maiores contratados em {esc(ano)} (PNCP × TCE-SP)</h2><div style="overflow:auto"><table>'
-                      '<thead><tr><th>Fornecedor</th><th>Documento</th><th class="n">Contratos</th>'
-                      f'<th class="n">Contratado (PNCP)</th><th class="n">Aditivos</th><th class="n">Pago pela Prefeitura em {esc(ano)} (TCE)</th></tr></thead><tbody>')
+        partes.append(f'<h2>Maiores contratados em {esc(ano)} (PNCP × TCE-SP)</h2>')
+        partes.append(inicio_tabela(f"Maiores contratados em {ano}", ["Fornecedor", "Documento", "Contratos",
+                      "Contratado (PNCP)", "Aditivos", f"Pago pela Prefeitura em {ano} (TCE)"]))
         for f in d["fornecedores"]:
             doc_cell = esc(f["documento"])
             if f.get("cnpj_digitos"):
-                doc_cell = f'<a href="/busca?fonte=tce_despesas&amp;evento=Valor+Pago&amp;q={esc(f["documento"])}">{esc(f["documento"])}</a>'
+                filtros = qs({}, fonte="tce_despesas", evento="Valor Pago", ano=ano, orgao="Prefeitura",
+                             cnpj=f["cnpj_digitos"])
+                doc_cell = f'<a href="/busca{esc(filtros)}">{esc(f["documento"])}</a>'
             pago_txt = reais(f["pago_tce"]) if f["pago_tce"] is not None else "—"
-            partes.append(f'<tr><td>{esc(f["fornecedor"])}</td><td>{doc_cell}</td><td class="n">{f["contratos"]}</td>'
+            partes.append(f'<tr><th scope="row">{esc(f["fornecedor"])}</th><td>{doc_cell}</td><td class="n">{f["contratos"]}</td>'
                           f'<td class="n">{reais(f["valor_contratado"])}</td><td class="n">{f["aditivos"]}</td><td class="n">{pago_txt}</td></tr>')
         partes.append('</tbody></table></div><p class="meta">“Pago” soma todos os pagamentos da Prefeitura ao CNPJ '
                       'no ano, de qualquer contrato (inclusive de anos anteriores); não é o pago deste contrato. '
@@ -1744,7 +1752,7 @@ Portal da Transparência federal. O mascaramento vale também para CPF escrito d
 em todas as páginas, na API e no CSV. Não é possível buscar por CPF completo.</p>
 <h2>API para programas e agentes de IA</h2>
 <p>Tudo é JSON, sem chave de acesso, só leitura. Endereço base: <code>{esc(base)}</code>.
-Parâmetros de <code>/api/registros</code>: <code>fonte, q, orgao, pessoa, ano (AAAA), desde, ate</code> (AAAA-MM-DD),
+Parâmetros de <code>/api/registros</code>: <code>fonte, q, orgao, pessoa, cnpj (fornecedor), ano (AAAA), desde, ate</code> (AAAA-MM-DD),
 <code>valor_min, valor_max, escopo, removidos</code> (0 padrão, 1 ou todos), <code>ordem</code> (data, -data, valor, -valor, alterado),
 <code>limite</code> (até {LIMITE_MAX}), <code>pagina</code>, <code>formato=csv</code>. Sem <code>fonte</code>, a lista traz só Taquarituba. As coleções das cidades vizinhas só vêm quando pedidas pelo nome.</p><ol class="lista">{lis}</ol>
 <h2>Como conferir a auditoria</h2>
@@ -1800,7 +1808,7 @@ Lacunas conhecidas e cobertura por cidade: {REPO}/blob/main/TODO.md
 ## Endpoints
 - GET /api : índice da API e parâmetros
 - GET /api/fontes : coleções, total de itens, período coberto e data da última coleta
-- GET /api/registros : lista paginada. Parâmetros: fonte, q (palavras, sem acento), orgao, pessoa, ano (AAAA), desde, ate (AAAA-MM-DD), valor_min, valor_max, escopo, evento, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite (máx {LIMITE_MAX}), pagina, formato=csv. Sem fonte, traz só Taquarituba: as coleções das cidades vizinhas (regiao, itai_diario, itai_licitacoes) só vêm quando pedidas pelo nome em fonte
+- GET /api/registros : lista paginada. Parâmetros: fonte, q (palavras, sem acento), orgao, pessoa, cnpj (fornecedor), ano (AAAA), desde, ate (AAAA-MM-DD), valor_min, valor_max, escopo, evento, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite (máx {LIMITE_MAX}), pagina, formato=csv. Sem fonte, traz só Taquarituba: as coleções das cidades vizinhas (regiao, itai_diario, itai_licitacoes) só vêm quando pedidas pelo nome em fonte
 - GET /api/registros/{{id}} : item completo e histórico de versões
 - Formato de /api/registros: {{"total", "soma_valor", "soma_aviso", "valores_ausentes", "soma_parcial", "pagina", "limite", "paginas", "registros": [{{"id", "fonte", "chave", "escopo", "removido_na_origem", "dados": {{"data", "valor", "orgao", "pessoa", "titulo", "link", ...campos da fonte}}}}]}}. Os campos comuns ficam dentro de dados.
 - Números de processo: q=83/2021 também acha 083/2021 e 83/21. O Diário Oficial (prefeitura_diario) guarda o resumo de cada matéria publicado pela Prefeitura, não o PDF inteiro: número que só aparece no PDF não é achado.
@@ -1841,7 +1849,7 @@ def api_indice(base):
                 "/api/temas": "contas anuais e saneamento, ano=AAAA opcional",
                 "/api/painel": "indicadores anuais e mensais, ano=AAAA opcional",
                 "/api/fontes": "coleções disponíveis e situação",
-                "/api/registros": "lista filtrável. Parâmetros: fonte, q, orgao, pessoa, ano (AAAA), desde, ate, valor_min, valor_max, "
+                "/api/registros": "lista filtrável. Parâmetros: fonte, q, orgao, pessoa, cnpj (fornecedor), ano (AAAA), desde, ate, valor_min, valor_max, "
                                   "escopo, evento, removidos (0|1|todos), ordem (data|-data|valor|-valor|alterado), limite, pagina, formato=csv",
                 "/api/registros/{id}": "item completo com histórico",
                 "/api/resumo": "totais agrupados: agrupar=orgao|pessoa|mes|ano|escopo|<campo dos dados>, com os mesmos filtros. "
@@ -1949,28 +1957,30 @@ def html_dados(con, p, resultado=None, erro=None):
         f"<p class='meta'>Só SELECT, até {consultas.SQL_MAX_LINHAS} linhas e {consultas.SQL_MAX_S} s por consulta. "
         "Em despesa_evento, filtre sempre um evento (as etapas não se somam): <code>evento='Valor Pago'</code> "
         "para o desembolso.</p>"
-        "<form method='get' action='/dados'><textarea name='q' rows='6' style='width:100%;font-family:monospace'>"
+        "<form method='get' action='/dados'><label for='consulta-sql'>Consulta SQL</label>"
+        "<textarea id='consulta-sql' name='q' rows='6' style='width:100%;font-family:monospace'>"
         f"{esc(q)}</textarea><p><button type='submit'>Consultar</button></p></form>",
     ]
     if erro:
         partes.append(f"<p class='erro'>{esc(erro)}</p>")
     if resultado:
-        cab = "".join(f"<th>{esc(c)}</th>" for c in resultado["colunas"])
+        cab = inicio_tabela("Resultado da consulta SQL", resultado["colunas"])
         corpo = "".join("<tr>" + "".join(f"<td>{esc(v)}</td>" for v in linha) + "</tr>"
                         for linha in resultado["linhas"][:500])
         partes.append(f"<p class='meta'>{len(resultado['linhas'])} linhas em {resultado['segundos']} s"
                       + (" (cortado no limite)" if resultado["truncado"] else "")
                       + (" · mostrando 500" if len(resultado["linhas"]) > 500 else "")
                       + f" · <a href='/api/sql?q={esc(urllib.parse.quote(q))}'>mesmo resultado em JSON</a></p>"
-                      f"<div style='overflow:auto'><table><tr>{cab}</tr>{corpo}</table></div>")
+                      f"{cab}{corpo}</tbody></table></div>")
     if conc:
-        linhas = "".join(f"<tr><td>{esc(c['descricao'])}</td><td>{reais(c['valor_a'])}</td><td>{reais(c['valor_b'])}</td>"
+        linhas = "".join(f"<tr><th scope='row'>{esc(c['descricao'])}</th><td>{reais(c['valor_a'])}</td><td>{reais(c['valor_b'])}</td>"
                          f"<td>{reais(c['diferenca'])}</td><td>{esc(c['status'])}</td></tr>" for c in conc)
         partes.append(f"<h2>Conferências de {ano}</h2><p class='meta'>TCE-SP contra as contas anuais (DCA) por função "
                       "e subfunção, sem as despesas intraorçamentárias, e a merenda ao lado do repasse do PNAE. Todas "
                       "as conferências em <a href='/api/conciliacoes'>/api/conciliacoes</a>.</p>"
-                      "<table><tr><th>o que se compara</th><th>primeira fonte</th><th>segunda fonte</th>"
-                      f"<th>diferença</th><th>situação</th></tr>{linhas}</table>")
+                      + inicio_tabela(f"Conferências de {ano}", ["O que se compara", "Primeira fonte",
+                                      "Segunda fonte", "Diferença", "Situação"])
+                      + f"{linhas}</tbody></table></div>")
     if alerts:
         itens = "".join(f"<li><strong>{esc(a['titulo'])}</strong>"
                         + (f" · {reais(a['valor'])}" if a["valor"] is not None else "")
@@ -1980,9 +1990,10 @@ def html_dados(con, p, resultado=None, erro=None):
                       "não é acusação: cada um diz o que prova e o que não prova. Todos em "
                       f"<a href='/api/alertas'>/api/alertas</a>.</p><ul>{itens}</ul>")
     partes.append("<h2>Tabelas</h2>" + "".join(
-        f"<details><summary><code>{esc(n)}</code> · {esc(t['descricao'])}</summary><table>"
-        + "".join(f"<tr><td><code>{esc(c)}</code></td><td>{esc(d)}</td></tr>" for c, d in t["colunas"].items())
-        + "</table></details>" for n, t in dic["tabelas"].items()))
+        f"<details><summary><code>{esc(n)}</code> · {esc(t['descricao'])}</summary>"
+        + inicio_tabela(f"Dicionário de {n}", ["Coluna", "Descrição"])
+        + "".join(f"<tr><th scope='row'><code>{esc(c)}</code></th><td>{esc(d)}</td></tr>" for c, d in t["colunas"].items())
+        + "</tbody></table></div></details>" for n, t in dic["tabelas"].items()))
     return pagina("Dados abertos e SQL", "".join(partes))
 
 

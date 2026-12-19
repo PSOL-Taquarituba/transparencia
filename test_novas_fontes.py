@@ -1,4 +1,7 @@
+import html
 import json
+import re
+import urllib.parse
 import sqlite3
 import unittest
 from unittest.mock import patch
@@ -324,7 +327,20 @@ class TestNovasFontes(unittest.TestCase):
         self.assertEqual(tipos.get("aditivo_acima_25pct"), 1)
         self.assertEqual(res["fornecedores"][0]["pago_tce"], 75000.0)
         self.assertEqual(res["conciliacao_portal"]["processos_vinculados"], 1)
-        self.assertIn("EMPRESA A", html_compras(res))
+        pagina = html_compras(res)
+        self.assertIn("EMPRESA A", pagina)
+        self.assertIn('aria-label="Maiores contratados em 2025"', pagina)
+        from acervo.servidor import buscar_registros
+        busca = re.search(r'href="/busca\?([^"]+)"[^>]*>11\.111\.111/0001-11', pagina)
+        filtros = dict(urllib.parse.parse_qsl(html.unescape(busca[1])))
+        for chave, ano, orgao, cnpj in [("C", 2025, "Câmara", "11111111000111"),
+                                       ("A", 2024, "Prefeitura", "11111111000111"),
+                                       ("B", 2025, "Prefeitura", "22222222000122")]:
+            _add(con, "tce_despesas", chave, str(ano), dict(data=f"{ano}-01-01", evento="Valor Pago",
+                 valor=123, orgao=orgao, fornecedor_documento=cnpj))
+        self.assertEqual(buscar_registros(con, filtros, 50)[:2], (1, 75000.0))
+        with self.assertRaisesRegex(ValueError, "CNPJ"):
+            buscar_registros(con, dict(filtros, cnpj="123"), 50)
         self.assertIn("/api/compras", json.dumps(api_indice("http://x")))
         self.assertIn("/api/compras", llms_txt("http://x"))
 

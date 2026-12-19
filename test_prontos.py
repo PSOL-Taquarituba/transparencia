@@ -108,6 +108,11 @@ class TestProntos(unittest.TestCase):
         html = servidor.campos_analise({'teste "a"': [{"a&b": "item"}]})
         self.assertIn('aria-label="Teste &quot;a&quot;"', html)
         self.assertIn('<th scope="col">A&amp;b</th>', html)
+        dados = self.get("/transparencia/dados?q=SELECT+1+AS+total")[0].decode()
+        self.assertIn("for='consulta-sql'", dados)
+        self.assertIn('aria-label="Resultado da consulta SQL"', dados)
+        self.assertIn('<th scope="col">total</th>', dados)
+        self.assertIn('aria-label="Dicionário de despesa_evento"', dados)
 
     def test_cache_nao_recalcula(self):
         with patch.object(servidor, "painel", side_effect=AssertionError):
