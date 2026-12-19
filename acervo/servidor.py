@@ -1881,7 +1881,19 @@ def html_dados(con, p, resultado=None, erro=None):
             con.close()
     q = p.get("q", "")
     dl = dic["download"]
-    tam = lambda b: f"{b / 1e6:.0f} MB" if b else ""
+    downloads = []
+    for campo, sufixo, descricao in (("sqlite_gz", "gz", "Acervo compactado"),
+                                     ("sqlite", "sqlite", "Acervo para consultas SQL"),
+                                     ("analises_zip", "zip", "Tabelas e séries em CSV e JSONL"),
+                                     ("analises_sqlite", "analises", "Banco de análises")):
+        if campo not in dl:
+            continue
+        url = dl[campo]
+        tamanho = dl.get("bytes_" + sufixo)
+        tam = f" · {tamanho / 1e6:.1f} MB".replace(".", ",") if tamanho else ""
+        assinatura = dl.get("sha256_" + sufixo)
+        prova = f" · SHA-256 <code>{esc(assinatura)}</code>" if assinatura else ""
+        downloads.append(f'<li>{descricao} · <a href="{esc(url)}">{esc(url.split("/")[-1])}</a>{tam}{prova}</li>')
     partes = [
         "<h1>Dados abertos e SQL</h1>", GUIA_RESUMOS,
         "<p>Um banco SQLite com as tabelas do acervo já limpas e ligadas: cada evento de despesa do TCE-SP com "
@@ -1893,11 +1905,9 @@ def html_dados(con, p, resultado=None, erro=None):
         f"<a href='/atualizacoes/{esc(m.get('execucao_id'))}'>#{esc(m.get('execucao_id'))}</a> (selo "
         f"<code>{esc((m.get('selo_execucao') or '')[:16])}</code>). Despesa detalhada: "
         f"{esc(', '.join(str(a) for a in anos) or 'ainda não coletada')}. CPF sempre mascarado.</p>",
-        "<h2>Baixar</h2><ul>"
-        f"<li><a href='{dl['sqlite_gz']}'>acervo-publico.sqlite.gz</a> {tam(dl.get('bytes_gz'))} · SHA-256 "
-        f"<code>{esc(dl.get('sha256_gz') or '')}</code></li>"
-        f"<li><a href='{dl['sqlite']}'>acervo-publico.sqlite</a> {tam(dl.get('bytes_sqlite'))} · SHA-256 "
-        f"<code>{esc(dl.get('sha256_sqlite') or '')}</code></li></ul>"
+        "<h2>Baixar</h2>",
+        f'<p class="alerta">{esc(dl["aviso"])}</p>' if dl.get("aviso") else "",
+        "<ul>" + "".join(downloads) + "</ul>",
         "<p class='meta'>Abre com sqlite3, DuckDB (<code>ATTACH 'acervo-publico.sqlite'</code>) ou Datasette. "
         "O dicionário completo está em <a href='/api/dados'>/api/dados</a>.</p>",
         "<h2>Perguntas prontas</h2><ul>"
@@ -2220,7 +2230,7 @@ class Manipulador(BaseHTTPRequestHandler):
             if c == "/api/gastos":
                 return self.json(consultas.gastos(con, p))
             if c == "/api/dados":
-                return self.json(consultas.dicionario(con))
+                return self.json(consultas.dicionario(con, prefixo=self.prefixo))
             if c == "/api/conciliacoes":
                 return self.json(tabela_publica(con, "conciliacao", p, ("tipo", "ano", "status", "chave")))
             if c == "/api/alertas":

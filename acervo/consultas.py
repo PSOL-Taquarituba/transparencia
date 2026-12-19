@@ -241,18 +241,44 @@ EXEMPLOS = [
 ]
 
 
-def dicionario(con=None):
+def dicionario(con=None, *, prefixo=""):
     out = {"tabelas": {n: {"descricao": d, "colunas": c} for n, (d, c) in publico.TABELAS.items()},
            "exemplos": [{"pergunta": p, "sql": s} for p, s in EXEMPLOS],
            "limites": {"caracteres": SQL_MAX_CARACTERES, "linhas": SQL_MAX_LINHAS, "segundos": SQL_MAX_S,
                        "consultas_simultaneas": SQL_SIMULTANEAS},
-           "download": {"sqlite": "/dados/acervo-publico.sqlite", "sqlite_gz": "/dados/acervo-publico.sqlite.gz",
+           "download": {"sqlite": prefixo + "/dados/acervo-publico.sqlite", "sqlite_gz": prefixo + "/dados/acervo-publico.sqlite.gz",
                         "observacao": "o mesmo banco que /api/sql consulta; abra com sqlite3, DuckDB ou Datasette"}}
     if con is not None:
         m = meta(con)
         out["meta"] = m
-        arq = publico.pasta() / "meta.json"
-        if arq.exists():
-            extra = json.loads(arq.read_text(encoding="utf-8"))
-            out["download"].update({k: extra.get(k) for k in ("sha256_sqlite", "sha256_gz", "bytes_sqlite", "bytes_gz")})
+        from . import prontos
+        raiz = publico.pasta()
+        try:
+            extra = json.loads((raiz / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            extra = None
+        if (not isinstance(extra, dict) or (raiz / "meta.json.tmp").exists()
+                or any(extra.get(k) != m.get(k) for k in ("gerado_em", "execucao_id", "selo_execucao"))):
+            out["download"]["aviso"] = "Metadados da publicação indisponíveis. Confira novamente em instantes."
+            return out
+        for campo, nome, sufixo in (("sqlite", publico.NOME_ARQUIVO, "sqlite"),
+                                    ("sqlite_gz", publico.NOME_ARQUIVO + ".gz", "gz"),
+                                    ("analises_sqlite", prontos.BANCO, "analises"),
+                                    ("analises_zip", prontos.PACOTE, "zip")):
+            tamanho = extra.get("bytes_" + sufixo)
+            if not isinstance(tamanho, int) or tamanho <= 0:
+                continue
+            try:
+                confere = (raiz / nome).stat().st_size == tamanho
+            except OSError:
+                confere = False
+            if not confere:
+                out["download"].pop(campo, None)
+                out["download"]["aviso"] = "Há arquivos indisponíveis ou incompletos nesta publicação."
+                continue
+            out["download"][campo] = prefixo + "/dados/" + nome
+            out["download"]["bytes_" + sufixo] = tamanho
+            assinatura = extra.get("sha256_" + sufixo)
+            if isinstance(assinatura, str) and re.fullmatch("[a-f0-9]{64}", assinatura):
+                out["download"]["sha256_" + sufixo] = assinatura
     return out

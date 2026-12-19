@@ -818,6 +818,8 @@ def gerar(origem=None, destino=None, hoje=None, *, com_analises=False):
         meta["sha256_gz"] = _sha256(gz_tmp)
         meta["bytes_sqlite"], meta["bytes_gz"] = tmp.stat().st_size, gz_tmp.stat().st_size
         if com_analises:
+            meta["sha256_analises"] = _sha256(analitico)
+            meta["sha256_zip"] = _sha256(pacote)
             meta["bytes_analises"] = analitico.stat().st_size
             meta["bytes_zip"] = pacote.stat().st_size
         manifesto = destino.parent / "meta.json"

@@ -1,6 +1,7 @@
 """Publicação de análises com o mesmo banco e servidor usados no deploy."""
 import contextlib
 import datetime as dt
+import hashlib
 import io
 import json
 import shutil
@@ -13,7 +14,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from acervo import analises, banco, prontos, publico, servidor
+from acervo import analises, banco, consultas, prontos, publico, servidor
 from test_dados import _cenario, _rodar, HOJE, CPF
 
 
@@ -159,6 +160,40 @@ class TestProntos(unittest.TestCase):
         r, = resultado
         self.assertEqual((r["media"], r["posicao_taquarituba"], r["municipios"]), (5, 3, 3))
         self.assertIsNone(r["Fartura"])
+
+    def test_downloads_conferem_com_dicionario_e_pagina(self):
+        for prefixo in ("", "/transparencia"):
+            dl = json.loads(self.get(prefixo + "/api/dados")[0])["download"]
+            pagina = self.get(prefixo + "/dados")[0].decode()
+            for campo, sufixo in (("sqlite", "sqlite"), ("sqlite_gz", "gz"),
+                                  ("analises_sqlite", "analises"), ("analises_zip", "zip")):
+                with self.subTest(prefixo=prefixo, campo=campo):
+                    self.assertTrue(dl[campo].startswith(prefixo + "/dados/"))
+                    self.assertIn(dl[campo], pagina)
+                    dados = self.get(dl[campo])[0]
+                    self.assertEqual(len(dados), dl["bytes_" + sufixo])
+                    digest = hashlib.sha256(dados).hexdigest()
+                    self.assertEqual(digest, dl["sha256_" + sufixo])
+                    self.assertIn(digest, pagina)
+
+    def test_dicionario_nao_mistura_publicacoes(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.closing(consultas.abrir()) as con:
+            raiz = Path(tmp)
+            meta = json.loads((publico.pasta() / "meta.json").read_text(encoding="utf-8"))
+            meta["execucao_id"] += 1
+            with patch.object(publico, "pasta", return_value=raiz):
+                for texto in ("{", json.dumps(meta)):
+                    (raiz / "meta.json").write_text(texto, encoding="utf-8")
+                    dl = consultas.dicionario(con)["download"]
+                    self.assertIn("aviso", dl)
+                    self.assertNotIn("sha256_sqlite", dl)
+                meta["execucao_id"] -= 1
+                (raiz / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+                (raiz / prontos.PACOTE).write_bytes(b"zip incompleto")
+                dl = consultas.dicionario(con)["download"]
+                self.assertIn("aviso", dl)
+                self.assertNotIn("analises_zip", dl)
+                self.assertNotIn("sha256_zip", dl)
 
     def test_pacote(self):
         dados, h = self.get("/dados/analises.zip")
