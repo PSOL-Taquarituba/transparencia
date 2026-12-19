@@ -184,3 +184,36 @@ class TestProntos(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "simulada"):
                 publico.gerar(hoje=HOJE, com_analises=True)
         self.assertEqual(self.api(""), antes)
+
+    def test_falha_de_compressao_preserva_todos_os_downloads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp)
+            destino = raiz / publico.NOME_ARQUIVO
+            nomes = (destino.name, destino.name + ".gz", prontos.BANCO, prontos.PACOTE, "meta.json")
+            for nome in nomes:
+                (raiz / nome).write_bytes(b"anterior")
+            with patch.object(publico.shutil, "copyfileobj", side_effect=OSError("disco cheio")):
+                with self.assertRaisesRegex(OSError, "disco cheio"):
+                    publico.gerar(destino=destino, hoje=HOJE, com_analises=True)
+            self.assertEqual(sorted(p.name for p in raiz.iterdir()), sorted(nomes))
+            for nome in nomes:
+                self.assertEqual((raiz / nome).read_bytes(), b"anterior")
+
+    def test_interrupcao_na_troca_exige_republicacao(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(publico, "pasta", return_value=Path(tmp)):
+            publico.gerar(hoje=HOJE, com_analises=True)
+            self.assertTrue(publico.publicacao_atual(HOJE))
+            substituir = publico.os.replace
+
+            def interromper(origem, destino):
+                if destino.name == "meta.json":
+                    raise OSError("troca interrompida")
+                substituir(origem, destino)
+
+            with patch.object(publico.os, "replace", side_effect=interromper):
+                with self.assertRaisesRegex(OSError, "troca interrompida"):
+                    publico.gerar(hoje=HOJE, com_analises=True)
+            self.assertFalse(publico.publicacao_atual(HOJE))
+            publico.gerar(hoje=HOJE, com_analises=True)
+            self.assertTrue(publico.publicacao_atual(HOJE))
+            self.assertFalse(list(Path(tmp).glob("*.tmp")))

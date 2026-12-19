@@ -715,6 +715,9 @@ def gerar(origem=None, destino=None, hoje=None, *, com_analises=False):
     destino = Path(destino) if destino else arquivo()
     destino.parent.mkdir(parents=True, exist_ok=True)
     tmp = destino.with_suffix(".tmp")
+    gz = destino.with_name(destino.name + ".gz")
+    gz_tmp = gz.with_suffix(".gz.tmp")
+    temporarios = [tmp, gz_tmp]
     if tmp.exists():
         tmp.unlink()
     src = origem if origem is not None else banco.conectar(somente_leitura=True)
@@ -802,33 +805,30 @@ def gerar(origem=None, destino=None, hoje=None, *, com_analises=False):
             from . import prontos
             analitico = destino.parent / (prontos.BANCO + ".tmp")
             pacote = analitico.with_suffix(".zip.tmp")
+            temporarios.extend((analitico, pacote))
             analitico.unlink(missing_ok=True)
-            try:
-                resumo = prontos.preparar(src, dst, analitico, hoje, meta)
-                print("Análises prontas", resumo["paginas"], flush=True)
-            except Exception:
-                analitico.unlink(missing_ok=True)
-                pacote.unlink(missing_ok=True)
-                raise
+            resumo = prontos.preparar(src, dst, analitico, hoje, meta)
+            print("Análises prontas", resumo["paginas"], flush=True)
         dst.close()
         dst = None
-        os.replace(tmp, destino)
-        gz = destino.with_name(destino.name + ".gz")
-        with open(destino, "rb") as f, gzip.open(str(gz) + ".tmp", "wb", compresslevel=6) as g:
+        # Concluir a compressão e as conferências antes de substituir o primeiro arquivo.
+        with open(tmp, "rb") as f, gzip.open(gz_tmp, "wb", compresslevel=6) as g:
             shutil.copyfileobj(f, g, 1 << 20)
-        os.replace(str(gz) + ".tmp", gz)
+        meta["sha256_sqlite"] = _sha256(tmp)
+        meta["sha256_gz"] = _sha256(gz_tmp)
+        meta["bytes_sqlite"], meta["bytes_gz"] = tmp.stat().st_size, gz_tmp.stat().st_size
+        if com_analises:
+            meta["bytes_analises"] = analitico.stat().st_size
+            meta["bytes_zip"] = pacote.stat().st_size
+        manifesto = destino.parent / "meta.json"
+        # A presença do manifesto temporário sinaliza troca interrompida para --se-mudou.
+        temporario = manifesto.with_suffix(".json.tmp")
+        temporario.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, destino)
+        os.replace(gz_tmp, gz)
         if com_analises:
             os.replace(pacote, destino.parent / prontos.PACOTE)
             os.replace(analitico, destino.parent / prontos.BANCO)
-        meta["sha256_sqlite"] = _sha256(destino)
-        meta["sha256_gz"] = _sha256(gz)
-        meta["bytes_sqlite"], meta["bytes_gz"] = destino.stat().st_size, gz.stat().st_size
-        if com_analises:
-            meta["bytes_analises"] = (destino.parent / prontos.BANCO).stat().st_size
-            meta["bytes_zip"] = (destino.parent / prontos.PACOTE).stat().st_size
-        manifesto = destino.parent / "meta.json"
-        temporario = manifesto.with_suffix(".json.tmp")
-        temporario.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(temporario, manifesto)
         return meta
     finally:
@@ -836,8 +836,8 @@ def gerar(origem=None, destino=None, hoje=None, *, com_analises=False):
             dst.close()
         if origem is None:
             src.close()
-        if tmp.exists():
-            tmp.unlink()
+        for caminho in temporarios:
+            caminho.unlink(missing_ok=True)
 
 
 def _sha256(caminho):
@@ -853,6 +853,8 @@ def publicacao_atual(hoje):
     from . import prontos
     raiz = pasta()
     try:
+        if (raiz / "meta.json.tmp").exists():
+            return False
         meta = json.loads((raiz / "meta.json").read_text(encoding="utf-8"))
         if meta["data_referencia"] != hoje.isoformat() or meta["versao_esquema"] != VERSAO_ESQUEMA:
             return False
