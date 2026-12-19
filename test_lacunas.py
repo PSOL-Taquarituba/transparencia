@@ -195,6 +195,36 @@ class TestIegm(unittest.TestCase):
 
 
 class TestVizinhos(unittest.TestCase):
+    def test_referencias_com_base_comum(self):
+        con = _db(self)
+        self.assertIsNone(comparacao(con, "2025")["referencias"])
+        for cod, pop in zip(("3553807", *VIZINHOS), (20000, 10000, 19000, 20000)):
+            for origem, ano, k, v, unidade in [
+                ("ibge_cidade", 2024, "estimativa", pop, ""),
+                ("ibge_cidade", 2025, "estimativa", pop, ""),
+                ("ibge_economia", 2024, "pam_v215_0", 0, "Mil Reais"),
+                ("ibge_economia", 2024, "cempre_2022_v707", pop / 5, "Pessoas"),
+                ("ibge_domicilios", 2022, "agua_72144", 90, ""),
+                ("ibge_domicilios", 2022, "agua_72129", 100, ""),
+                ("ibge_domicilios", 2022, "lixo_2520", 80, ""),
+                ("ibge_domicilios", 2022, "lixo_10972", 100, ""),
+                ("ibge_esgoto", 2022, "46290", 70, ""),
+                ("ibge_esgoto", 2022, "46292", 100, "")]:
+                _add(con, origem if cod == "3553807" else "regiao", f"{cod}-{k}-{ano}",
+                     dict(data=f"{ano}-01-01", ano=ano, municipio_ibge=cod, origem=origem,
+                          indicador=k, medida=v, unidade=unidade))
+        d = comparacao(con, "2025")
+        ref = d["referencias"]
+        self.assertEqual(ref, comparacao(con, "2024")["referencias"])
+        self.assertEqual((ref["ano"], ref["censo"]), ("2024", "2022"))
+        self.assertEqual(ref["selecionadas"], ["3553005", "3515400"])
+        self.assertEqual(ref["distancias"][0]["distancia"], 0)
+        self.assertAlmostEqual(ref["distancias"][2]["distancia"], 0.5 / 3)
+        self.assertEqual(len(d["municipios"]), 4)
+        self.assertIn("Taguaí e Fartura", servidor.html_comparacao(d))
+        con.execute("UPDATE registros SET removido=1 WHERE chave='3515400-46292-2022'")
+        self.assertIsNone(comparacao(con, "2025")["referencias"])
+
     def test_rotina_regional_so_comparativos(self):
         from acervo.coletar import escopos_comparativos
         fonte = Regiao()

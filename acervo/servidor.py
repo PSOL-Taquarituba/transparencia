@@ -557,10 +557,22 @@ def lista_html(con, p, fonte=None):
 def html_comparacao(d):
     ano = d["ano"]
     cidades = d["municipios"]
+    ref = d.get("referencias")
     links = " · ".join(f'<a href="?ano={a}">{a}</a>' if a != ano else f"<b>{a}</b>" for a in d["anos"])
     partes = [f'<h1>Taquarituba e região · {ano or "sem dados"}</h1><nav>{links}</nav>',
               f'<p class="sub">{esc(d["metodo"])}</p>',
               '<p>O traço indica falta de dados comparáveis. Cada barra usa o maior valor da própria linha.</p>']
+    if ref:
+        por_codigo = {c["municipio_ibge"]: c for c in cidades}
+        cidades = [por_codigo[c] for c in ["3553807", *ref["selecionadas"]]]
+        nomes = " e ".join(esc(c["nome"]) for c in cidades[1:])
+        partes.insert(1, f'<h2>Referências de Taquarituba · {nomes}</h2>'
+                      f'<p>Entre os três vizinhos do acervo, estes dois têm os perfis mais próximos '
+                      f'pelos critérios abaixo. A seleção usa dados de {ref["ano"]} e do Censo de {ref["censo"]} '
+                      'e permanece a mesma ao mudar o ano do painel.</p>')
+        partes.insert(2, _criterios_regionais(ref))
+    else:
+        partes.append('<p>Sem base comum completa para selecionar referências. Exibindo toda a região.</p>')
     if d.get("notas_cobertura"):
         notas = ", ".join(f"{k}: {v}" for k, v in sorted(d["notas_cobertura"].items()) if v)
         if notas:
@@ -570,7 +582,48 @@ def html_comparacao(d):
         partes.append('<p>Meses de processamento das consultas · ' + ", ".join(m[5:] for m in meses) + '</p>')
     else:
         partes.append('<p>Sem meses de referência de Taquarituba.</p>')
-    partes.append('<div style="overflow:auto"><table><thead><tr><th>Indicador</th>')
+    partes.append(_tabela_regional(d, cidades))
+    if ref:
+        partes.append('<details><summary>Ver a região completa, com os três vizinhos</summary>'
+                      + _tabela_regional(d, d["municipios"]) + '</details>')
+    if meses:
+        for c in d["municipios"]:
+            if c["indicadores"]["consultas"] is None:
+                partes.append(f'<p class="sub">{esc(c["nome"])} · registros de consultas em '
+                              f'{len(set(meses) & set(c["meses_disponiveis"]))} de {len(meses)} meses. '
+                              'A falta de lançamentos não comprova falta de atendimento.</p>')
+    partes.append('<h2>Conferir na origem</h2>')
+    for c in d["municipios"]:
+        partes.append(f'<details><summary>{esc(c["nome"])}</summary>')
+        for chave, rid in sorted(c["registros"].items()):
+            v = c["valores_origem"][chave]
+            partes.append(f'<div><a href="/registro/{rid}">{esc(chave)} · {esc(v)}</a></div>')
+        partes.append('</details>')
+    partes.append(f'<p><a href="/api/regiao?ano={ano}">Comparação em JSON</a></p>')
+    return pagina("Comparar cidades", "".join(partes))
+
+
+def _criterios_regionais(ref):
+    partes = ['<details><summary>Como foram escolhidas as referências?</summary>'
+              '<p>Cada dimensão tem peso de um terço. Para população, valor das lavouras por habitante '
+              'e pessoal ocupado por mil habitantes, dividimos a diferença absoluta pelo maior dos dois valores. '
+              'Dois zeros indicam diferença zero. A dimensão econômica usa a média dos dois últimos indicadores.</p>'
+              '<p>Infraestrutura usa a média das diferenças absolutas de cobertura de água, esgoto e coleta '
+              'de lixo em pontos percentuais. A tabela mostra as diferenças em escala de 0 a 100. '
+              'Quanto menor a distância, mais semelhantes são os perfis. A medida não avalia gestão municipal.</p>'
+              '<div style="overflow:auto"><table><thead><tr><th>Município</th><th>Porte</th>'
+              '<th>Infraestrutura</th><th>Economia</th><th>Distância média</th></tr></thead><tbody>']
+    for linha in ref["distancias"]:
+        valores = "".join('<td>' + f'{linha[k]*100:.2f}'.replace(".", ",") + '</td>'
+                          for k in ("porte", "infraestrutura", "economia", "distancia"))
+        partes.append(f'<tr><th scope="row">{esc(linha["nome"])}</th>{valores}</tr>')
+    partes.append(f'</tbody></table></div><p><a href="?ano={ref["ano"]}">Conferir os dados de {ref["ano"]}</a>'
+                  ' · IBGE, Censo, PAM e CEMPRE. A seleção usa o ano comum mais recente com dados completos.</p></details>')
+    return "".join(partes)
+
+
+def _tabela_regional(d, cidades):
+    partes = ['<div style="overflow:auto"><table><thead><tr><th>Indicador</th>']
     for c in cidades:
         partes.append(f'<th>{esc(c["nome"])}</th>')
     partes.append('</tr></thead><tbody>')
@@ -589,21 +642,7 @@ def html_comparacao(d):
             partes.append(f'<td>{texto}<div style="background:{cor};width:{largura:.2f}%;height:6px"></div></td>')
         partes.append('</tr>')
     partes.append('</tbody></table></div>')
-    if meses:
-        for c in cidades:
-            if c["indicadores"]["consultas"] is None:
-                partes.append(f'<p class="sub">{esc(c["nome"])} · registros de consultas em '
-                              f'{len(set(meses) & set(c["meses_disponiveis"]))} de {len(meses)} meses. '
-                              'A falta de lançamentos não comprova falta de atendimento.</p>')
-    partes.append('<h2>Conferir na origem</h2>')
-    for c in cidades:
-        partes.append(f'<details><summary>{esc(c["nome"])}</summary>')
-        for chave, rid in sorted(c["registros"].items()):
-            v = c["valores_origem"][chave]
-            partes.append(f'<div><a href="/registro/{rid}">{esc(chave)} · {esc(v)}</a></div>')
-        partes.append('</details>')
-    partes.append(f'<p><a href="/api/regiao?ano={ano}">Comparação em JSON</a></p>')
-    return pagina("Comparar cidades", "".join(partes))
+    return "".join(partes)
 
 
 def html_servicos(d):

@@ -271,6 +271,10 @@ tipos nunca foram coletados e pede só os períodos deles.
 
 ## Site e API
 
+Em `/regiao`, a tabela principal mostra Taquarituba e os dois perfis mais próximos entre Itaí, Fartura e Taguaí. A tabela completa e a lista `municipios` da API preservam os quatro municípios. O campo `referencias` contém as bases, os valores e as distâncias. Sem cobertura comum, o painel exibe todos.
+
+Porte, infraestrutura e economia têm pesos iguais. População, produção das lavouras por habitante e pessoal ocupado por mil habitantes usam diferença absoluta dividida pelo maior valor do par (zero para dois zeros). A economia usa a média dos dois últimos. A infraestrutura usa a média das diferenças de cobertura de água, esgoto e lixo em pontos percentuais dividida por 100. O cálculo usa o ano completo mais recente em comum para população, PAM e CEMPRE e a edição comum mais recente do Censo. É uma descrição da semelhança municipal, sem avaliação de desempenho.
+
 Público em https://psoltaquarituba.com.br/transparencia (Cloudflare Tunnel até a porta 8430 do servidor).
 
 - Site: `/`, `/painel`, `/temas`, `/servicos`, `/compras`, `/regiao`, `/busca`, `/fonte/<id>`, `/registro/<id>`, `/atualizacoes`, `/sobre`

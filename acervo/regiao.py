@@ -57,6 +57,68 @@ def _pct(valor, base):
     return round(100 * valor / base, 2) if valor is not None and base else None
 
 
+def selecionar_referencias(perfis, ano, censo):
+    """Distâncias descritivas entre municípios. Cada dimensão vale um terço."""
+    def relativa(a, b):
+        return abs(a - b) / max(a, b) if a or b else 0
+
+    base = perfis["3553807"]
+    linhas = []
+    for cod in VIZINHOS:
+        viz = perfis[cod]
+        porte = relativa(base["habitantes"], viz["habitantes"])
+        infra = sum(abs(base[k] - viz[k]) for k in ("agua", "esgoto", "lixo")) / 300
+        economia = sum(relativa(base[k], viz[k]) for k in ("lavouras_hab", "ocupados_mil")) / 2
+        linhas.append(dict(municipio_ibge=cod, nome=CIDADES[cod], porte=porte,
+                           infraestrutura=infra, economia=economia, distancia=(porte + infra + economia) / 3))
+    linhas.sort(key=lambda x: (x["distancia"], x["municipio_ibge"]))
+    return {"ano": ano, "censo": censo, "perfis": perfis, "distancias": linhas,
+            "selecionadas": [x["municipio_ibge"] for x in linhas[:2]]}
+
+
+def referencias(con):
+    """Base comum mais recente, fixa ao navegar pelos anos do painel."""
+    series = defaultdict(lambda: defaultdict(dict))
+    for fonte, data, texto in con.execute("""
+        SELECT r.fonte,r.data,v.dados FROM registros r JOIN versoes v USING(hash)
+        WHERE r.removido=0 AND (r.fonte IN ('ibge_cidade','ibge_economia','ibge_domicilios','ibge_esgoto')
+        OR (r.fonte='regiao' AND json_extract(v.dados,'$.origem') IN
+            ('ibge_cidade','ibge_economia','ibge_domicilios','ibge_esgoto')))
+        ORDER BY r.id"""):
+        d = json.loads(texto)
+        cod = d.get("municipio_ibge") if fonte == "regiao" else "3553807"
+        k, valor = d.get("indicador"), d.get("medida")
+        if cod not in CIDADES or not data or not isinstance(valor, (float, int)) or valor < 0:
+            continue
+        unidade = {"pam_v215_0": "Mil Reais", "cempre_2022_v707": "Pessoas"}.get(k)
+        if unidade and d.get("unidade") != unidade:
+            continue
+        series[data[:4]][cod][k] = valor
+
+    def completo(ano, chaves):
+        return all(all(k in series[ano].get(c, {}) for k in chaves) for c in CIDADES)
+
+    anos = sorted(series, reverse=True)
+    censo = next((a for a in anos if completo(a, ("agua_72144", "agua_72129", "46290", "46292",
+                                                 "lixo_2520", "lixo_10972")) and
+                  all(0 <= series[a][c][num] <= series[a][c][den] and series[a][c][den] > 0
+                      for c in CIDADES for num, den in (("agua_72144", "agua_72129"),
+                          ("46290", "46292"), ("lixo_2520", "lixo_10972")))), None)
+    ano = next((a for a in anos if completo(a, ("pam_v215_0", "cempre_2022_v707")) and
+                all(series[a][c].get("censo") or series[a][c].get("estimativa") for c in CIDADES)), None)
+    if not ano or not censo:
+        return None
+    perfis = {}
+    for cod in CIDADES:
+        v, i = series[ano][cod], series[censo][cod]
+        pop = v.get("censo") or v["estimativa"]
+        perfis[cod] = dict(nome=CIDADES[cod], habitantes=pop, agua=_pct(i["agua_72144"], i["agua_72129"]),
+                           esgoto=_pct(i["46290"], i["46292"]), lixo=_pct(i["lixo_2520"], i["lixo_10972"]),
+                           lavouras_hab=razao(v["pam_v215_0"] * 1000, pop),
+                           ocupados_mil=razao(v["cempre_2022_v707"] * 1000, pop))
+    return selecionar_referencias(perfis, ano, censo)
+
+
 def comparacao(con, ano=None):
     if ano is not None and not re.fullmatch("[1-9][0-9]{3}", ano):
         raise ValueError("Informe um ano de quatro dígitos")
@@ -197,10 +259,11 @@ def comparacao(con, ano=None):
                         "tce_mensal_resumo": tce_resumo,
                         "meses_disponiveis": sorted(consultas[cod])})
     return {"ano": ano, "anos": anos, "municipios": cidades, "meses_sus_referencia": meses,
+            "referencias": referencias(con),
             "notas_cobertura": notas_cobertura,
             "metricas": {k: {"nome": n, "unidade": u} for k, (n, u) in METRICAS.items()},
             "metodo": "Compare primeiro a população, a infraestrutura de água e esgoto e o perfil econômico. "
-                      "O grupo é geográfico. A produção das lavouras e o pessoal ocupado ajudam a avaliar a semelhança econômica, mas não medem renda familiar. "
+                      "O perfil econômico considera lavouras e pessoal ocupado. "
                       "Mesmo ano de referência (exceto Censo de esgoto/água/lixo e cadastro CNES, que usam a edição mais recente disponível). "
                       "Gastos pagos em reais nominais. População do IBGE sem interpolação. Educação infantil usa a subfunção 365 e matrículas municipais. "
                       "Consultas aprovadas por local de atendimento nos meses de Taquarituba. Só entram cidades com lançamentos em todos esses meses. "
