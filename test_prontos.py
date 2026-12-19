@@ -161,6 +161,29 @@ class TestProntos(unittest.TestCase):
         self.assertEqual((r["media"], r["posicao_taquarituba"], r["municipios"]), (5, 3, 3))
         self.assertIsNone(r["Fartura"])
 
+    def test_links_catalogo_respeitam_prefixo(self):
+        for prefixo in ("", "/transparencia"):
+            base = prefixo + "/api/pronto"
+            catalogo = json.loads(self.get(base)[0])
+            self.assertEqual(catalogo["pacote"], prefixo + "/dados/analises.zip")
+            self.assertEqual(catalogo["banco"], prefixo + "/dados/analises.sqlite")
+            for tipo, consulta in catalogo["consultas"].items():
+                self.assertEqual(consulta["url"], base + "/" + tipo)
+            url = catalogo["consultas"]["contratos"]["url"]
+            for rota in (url, url + "?id=C2"):
+                self.assertEqual(json.loads(self.get(rota)[0])["url"], url)
+
+    def test_prefixo_nas_fontes_sem_alterar_texto_ou_url_externa(self):
+        d = dict(url="/api/pronto/regiao", resultados=[
+            dict(serie=[dict(fontes="/regiao?ano=2024"), dict(fontes="https://example.org/")]),
+            dict(titulo="/compras?ano=2025", fontes="/compras?ano=2025")])
+        servidor.prefixar_links_analise(d, "/transparencia")
+        a, b = d["resultados"]
+        self.assertEqual(a["serie"][0]["fontes"], "/transparencia/regiao?ano=2024")
+        self.assertEqual(a["serie"][1]["fontes"], "https://example.org/")
+        self.assertEqual(b["titulo"], "/compras?ano=2025")
+        self.assertEqual(b["fontes"], "/transparencia/compras?ano=2025")
+
     def test_downloads_conferem_com_dicionario_e_pagina(self):
         for prefixo in ("", "/transparencia"):
             dl = json.loads(self.get(prefixo + "/api/dados")[0])["download"]

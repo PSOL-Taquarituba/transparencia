@@ -1430,6 +1430,25 @@ def campos_analise(d):
     return ('<table class="valores">'+ "".join(campos) + "</table>" if campos else "") + "".join(tabelas)
 
 
+def prefixar_links_analise(d, prefixo):
+    """Ajusta os links da resposta da API sem alterar os arquivos publicados."""
+    if not prefixo:
+        return
+    if "consultas" in d:
+        for chave in ("pacote", "banco"):
+            d[chave] = prefixo + d[chave]
+        for consulta in d["consultas"].values():
+            consulta["url"] = prefixo + consulta["url"]
+        return
+    d["url"] = prefixo + d["url"]
+    registros = [d["dados"]] if "dados" in d else d["resultados"]
+    for registro in registros:
+        for item in (registro, *registro.get("serie", [])):
+            fonte = item.get("fontes")
+            if isinstance(fonte, str) and fonte.startswith(("/servicos?", "/regiao?", "/compras?")):
+                item["fontes"] = prefixo + fonte
+
+
 def html_analises(tipo, d, p):
     titulo = d.get("titulo", "Análises de Taquarituba")
     partes = []
@@ -2180,6 +2199,7 @@ class Manipulador(BaseHTTPRequestHandler):
                     else:
                         self.enviar(404, pagina("Não encontrada", '<h1>Análise não encontrada</h1><a href="/analises">Análises</a>'))
                 elif api:
+                    prefixar_links_analise(d, self.prefixo)
                     self.json(d)
                 else:
                     self.enviar(200, html_analises(tipo, d, p))
