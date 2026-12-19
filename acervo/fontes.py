@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 
 from .novas_fontes import baixar_url  # noqa: F401 (uma implementação só, usada por todas as fontes)
-from .novas_fontes import paginar_pncp, sem_repetidas
+from .novas_fontes import PNCP_API, paginar_pncp, sem_repetidas
 from .servicos import Atendimentos, Escola, Servidores, Sinisa, baixar_consultas, limpar_consultas
 from .novas_fontes import (
     CNESEstabelecimentos,
@@ -220,7 +220,7 @@ class TCEReceitas(_TCE):
 
 class _PNCP:
     """API aberta de consulta do Portal Nacional de Contratações Públicas."""
-    base = "https://pncp.gov.br/api/consulta/v1"
+    base = f"{PNCP_API}/consulta/v1"
     publicador = "Portal Nacional de Contratações Públicas (PNCP)"
     periodicidade = "diária (os órgãos publicam quando assinam ou abrem a compra)"
     ibge = "3553807"

@@ -15,6 +15,7 @@ from collections import defaultdict
 
 from . import banco
 from .novas_fontes import (
+    PNCP_API,
     CNPJ_PREFEITURA,
     _DadosAbertosSP,
     ordens_fnde,
@@ -942,13 +943,17 @@ class PNCPItens:
             lista, pg = [], 1
             while True:
                 time.sleep(0.15)
-                b_it = baixar_url(f"https://pncp.gov.br/api/pncp/v1/orgaos/{CNPJ_PREFEITURA}/compras/{a}/{s}/itens",
+                b_it = baixar_url(f"{PNCP_API}/pncp/v1/orgaos/{CNPJ_PREFEITURA}/compras/{a}/{s}/itens",
                                   params={"pagina": pg, "tamanhoPagina": 100}, tentativas=3, timeout=45)
                 if not b_it:
                     break
                 lote = json.loads(b_it.decode("utf-8"))
-                if not isinstance(lote, list) or not lote:
+                if not isinstance(lote, list):
+                    raise ValueError(f"PNCP: itens da compra {a}/{s} em formato inesperado")
+                if not lote:
                     break
+                if pg > 1 and lote == lista[-len(lote):]:
+                    raise ValueError(f"PNCP: página de itens repetida na compra {a}/{s}")
                 lista.extend(lote)
                 if len(lote) < 100:
                     break
@@ -958,7 +963,7 @@ class PNCPItens:
                 if it.get("temResultado"):
                     time.sleep(0.1)
                     num_it = it.get("numeroItem")
-                    b_r = baixar_url(f"https://pncp.gov.br/api/pncp/v1/orgaos/{CNPJ_PREFEITURA}/compras/{a}/{s}/itens/{num_it}/resultados",
+                    b_r = baixar_url(f"{PNCP_API}/pncp/v1/orgaos/{CNPJ_PREFEITURA}/compras/{a}/{s}/itens/{num_it}/resultados",
                                      tentativas=2, timeout=30)
                     if b_r:
                         res_lista = json.loads(b_r.decode("utf-8"))

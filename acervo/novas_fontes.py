@@ -8,6 +8,7 @@ import csv
 import datetime as dt
 import hashlib
 import html
+import http.client
 import io
 import json
 import re
@@ -73,7 +74,7 @@ def baixar_url(url, params=None, tentativas=5, timeout=120, accept="application/
             ultimo, codigo = f"HTTP {e.code} em {url}", e.code
             if e.code == 429:
                 espera = max(espera, espera_limite(e.headers.get("Retry-After"), i))
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, http.client.IncompleteRead) as e:
             ultimo = f"{type(e).__name__}: {e} em {url}"
         if i + 1 < tentativas:
             time.sleep(espera)
@@ -177,20 +178,36 @@ def sem_repetidas(itens, nome="item"):
     return saida
 
 
-def paginar_pncp(endpoint, params, base="https://pncp.gov.br/api/consulta/v1"):
+PNCP_API = "https://www.pncp.gov.br/api"
+
+
+def paginar_pncp(endpoint, params, base=f"{PNCP_API}/consulta/v1"):
     """Todas as páginas de uma consulta do PNCP. Confere a quantidade com o totalRegistros anunciado
     pela própria API: página que falta ou que vem repetida vira erro, não período incompleto gravado."""
     out, pag, anunciado = [], 1, None
+    vistas = set()
     while True:
         b = baixar_url(f"{base}/{endpoint}", {**params, "pagina": pag, "tamanhoPagina": 50})
-        if not b:
+        if b is None and pag == 1:
             break
+        if not b:
+            raise ValueError(f"PNCP: página {pag} vazia em {endpoint}")
         j = json.loads(b.decode("utf-8"))
+        if not isinstance(j, dict) or not isinstance(j.get("data"), list):
+            raise ValueError(f"PNCP: página {pag} sem lista de dados em {endpoint}")
+        assinatura = hashlib.sha256(json.dumps(j["data"], sort_keys=True).encode()).digest()
+        if assinatura in vistas:
+            raise ValueError(f"PNCP: página repetida em {endpoint}")
+        vistas.add(assinatura)
+        if anunciado is not None and j.get("totalRegistros", anunciado) != anunciado:
+            raise ValueError(f"PNCP: total mudou durante a consulta em {endpoint}")
         if anunciado is None and isinstance(j.get("totalRegistros"), int):
             anunciado = j["totalRegistros"]
-        out += j.get("data") or []
-        if not j.get("data") or j.get("paginasRestantes", 0) == 0:
+        out += j["data"]
+        if not j.get("paginasRestantes"):
             break
+        if not j["data"] or (anunciado is not None and len(out) >= anunciado):
+            raise ValueError(f"PNCP: paginação inconsistente em {endpoint}")
         pag += 1
     if anunciado is not None and len(out) != anunciado:
         raise ValueError(f"PNCP anunciou {anunciado} registros em {endpoint} e entregou {len(out)}; "
@@ -523,13 +540,13 @@ class PNCPAditivos:
         a, s = c.get("anoContrato"), c.get("sequencialContrato")
         if not a or not s:
             return []
-        url = f"https://pncp.gov.br/api/pncp/v1/orgaos/{CNPJ_PREFEITURA}/contratos/{a}/{s}/termos"
+        url = f"{PNCP_API}/pncp/v1/orgaos/{CNPJ_PREFEITURA}/contratos/{a}/{s}/termos"
         b = baixar_url(url, tentativas=4, timeout=60)
         if not b:
             return []
         lista = json.loads(b.decode("utf-8"))
         if not isinstance(lista, list):
-            return []
+            raise ValueError(f"PNCP: termos do contrato {a}/{s} em formato inesperado")
         for x in lista:
             x["_contrato"] = c.get("numeroControlePNCP")
             x["_numero_contrato"] = c.get("numeroContratoEmpenho")
@@ -619,23 +636,40 @@ class _DadosAbertosSP:
         return [str(a) for a in range(ini, hoje.year + 1)]
 
     def baixar(self, escopo):
-        dados, idx, vistos = [], 0, set()
+        dados, idx, total = [], 0, None
         for _ in range(50):
             url = f"{self.base_url}/api/dados-abertos/dados"
             params = {"modulo": self.modulo, "ano": escopo}
             if idx:
-                params["start_index"] = idx
+                params["$start_index"] = idx
             b = baixar_url(url, params)
             if not b:
-                break
+                raise ValueError(f"{self.modulo}: resposta vazia em {escopo}, índice {idx}")
             j = json.loads(b.decode("utf-8"))
-            lote = j.get("dados") or []
+            if not isinstance(j, dict) or not isinstance(j.get("dados"), list):
+                raise ValueError(f"{self.modulo}: resposta sem lista de dados")
+            lote = j["dados"]
+            if int(j.get("start_index", idx)) != idx or int(j.get("retornados", len(lote))) != len(lote):
+                raise ValueError(f"{self.modulo}: página inconsistente no índice {idx}")
+            if j.get("total") is not None:
+                if total is not None and int(j["total"]) != total:
+                    raise ValueError(f"{self.modulo}: total mudou durante a consulta")
+                total = int(j["total"])
             dados.extend(lote)
             prox = j.get("proximo")
-            if prox is None or prox in vistos or not lote:
+            if prox is None:
+                if total is not None and total != len(dados):
+                    raise ValueError(f"{self.modulo}: total anunciado difere dos registros recebidos")
                 break
-            vistos.add(prox)
-            idx = prox
+            # Use apenas o índice, mantendo o host e o módulo configurados.
+            if isinstance(prox, str) and not prox.isdecimal():
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(prox).query)
+                prox = (query.get("$start_index") or query.get("start_index") or ["-1"])[0]
+            if not lote or int(prox) != len(dados):
+                raise ValueError(f"{self.modulo}: paginação interrompida em {idx}")
+            idx = len(dados)
+        else:
+            raise ValueError(f"{self.modulo}: mais de 50 páginas, coleta incompleta")
         return json.dumps(dados, ensure_ascii=False).encode("utf-8")
 
 

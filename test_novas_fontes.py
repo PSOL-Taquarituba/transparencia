@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 from acervo.compras import compras
 from acervo.indicadores import indicadores
@@ -27,6 +28,61 @@ from acervo.regiao import comparacao
 from acervo.servicos import Escola
 from acervo.servidor import api_indice, html_comparacao, html_compras, html_servicos, html_temas, llms_txt
 from acervo.temas import temas
+
+
+class TestColetaHTTP(unittest.TestCase):
+    @patch("acervo.novas_fontes.baixar_url")
+    def test_proxima_pagina_municipal(self, baixar):
+        fonte = DiarioOficialItai()
+        baixar.side_effect = [
+            b'{"dados":[1],"total":2,"proximo":"https://example.org/?ano=2026&%24start_index=1"}',
+            b'{"dados":[2],"start_index":1,"total":2,"proximo":null}',
+        ]
+        self.assertEqual(json.loads(fonte.baixar("2026")), [1, 2])
+        url, params = baixar.call_args.args
+        self.assertEqual(url, fonte.base_url + "/api/dados-abertos/dados")
+        self.assertEqual(params["$start_index"], 1)
+
+    @patch("acervo.novas_fontes.baixar_url")
+    def test_pncp_pagina_repetida_ou_ausente(self, baixar):
+        from acervo.novas_fontes import paginar_pncp
+        primeira = b'{"data":[{"id":1}],"totalRegistros":2,"paginasRestantes":1}'
+        for fim in (None, b"", b"{}", b'{"data":[{"id":1}],"paginasRestantes":0}'):
+            baixar.side_effect = [primeira, fim]
+            with self.subTest(fim=fim), self.assertRaises(ValueError):
+                paginar_pncp("atas", {})
+
+    @patch("acervo.novas_fontes.time.sleep")
+    @patch("acervo.novas_fontes.urllib.request.urlopen")
+    def test_transferencia_interrompida(self, abrir, esperar):
+        from http.client import IncompleteRead
+        from acervo.novas_fontes import baixar_url
+        resposta = abrir.return_value.__enter__.return_value
+        resposta.status = 200
+        resposta.read.side_effect = [IncompleteRead(b"parcial"), b"completo"]
+        self.assertEqual(baixar_url("https://example.org", tentativas=2), b"completo")
+        esperar.assert_called_once()
+
+    @patch("acervo.novas_fontes.baixar_url")
+    def test_pncp_https(self, baixar):
+        from acervo.fontes import PNCPContratos
+        baixar.return_value = None
+        PNCPContratos().baixar("2026")
+        PNCPAtas().baixar("2026")
+        PNCPAditivos._termos_contrato({"anoContrato": 2026, "sequencialContrato": 1})
+        self.assertEqual(baixar.call_count, 3)
+        for chamada in baixar.call_args_list:
+            self.assertTrue(chamada.args[0].startswith("https://www.pncp.gov.br/api/"))
+
+    @patch("acervo.novas_fontes.baixar_url")
+    def test_diario_incompleto(self, baixar):
+        pagina = b'{"dados":[{"id":1}],"proximo":1,"total":2}'
+        for fim in (None, b"", b"{}", pagina, b'{"dados":[],"total":2}'):
+            with self.subTest(fim=fim), self.assertRaises(ValueError):
+                baixar.side_effect = [pagina, fim]
+                DiarioOficialItai().baixar("2026")
+        baixar.side_effect = [b'{"dados":[],"total":0}']
+        self.assertEqual(DiarioOficialItai().baixar("2026"), b"[]")
 
 
 def _db_memoria():
