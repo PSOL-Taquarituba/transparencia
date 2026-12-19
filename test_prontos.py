@@ -134,6 +134,33 @@ class TestProntos(unittest.TestCase):
         self.assertIsNone(h.get("X-Acervo"))
         self.assertEqual(json.loads(dados)["pago"], 500)
 
+    def test_pagamentos_cnpj_com_e_sem_pontuacao(self):
+        url = "/transparencia/api/pagamentos?ano=2025&q="
+        simples = json.loads(self.get(url + "22222222000122")[0])
+        formatado = json.loads(self.get(url + "22.222.222%2F0001-22")[0])
+        self.assertEqual(simples, formatado)
+        self.assertEqual(simples["pago"], 120)
+        self.assertTrue(simples["areas_arquivo_anual"])
+        pagina = self.get("/transparencia/pagamentos?ano=2025&q=22222222000122")[0].decode()
+        self.assertIn('href="?ano=2025&amp;q=22222222000122&amp;orgao=Prefeitura"', pagina)
+
+    def test_ficha_so_vincula_documento_de_empresa(self):
+        linhas = [dict(fornecedor="Empresa", fornecedor_documento="22.222.222/0001-22",
+                       ano=2025, orgao="Prefeitura"),
+                  dict(fornecedor="Pessoa", fornecedor_documento="***.123.456-**", ano=2025)]
+        h = servidor.tabela_resumo(linhas, {"fornecedor": "Fornecedor"}, "Empenhos")
+        self.assertEqual(h.count('href="/pagamentos'), 1)
+        self.assertIn('/pagamentos?ano=2025&amp;q=22222222000122&amp;orgao=Prefeitura', h)
+
+    def test_filtros_das_fichas_e_cobertura(self):
+        h = self.get("/fichas?ano=2025&pagina=2&status=dentro")[0].decode()
+        self.assertIn('value="dentro" selected', h)
+        self.assertIn('href="?ano=2025&amp;status=acima"', h)
+        h = self.get("/cobertura?ibge=3553807&ausentes=1&pagina=2")[0].decode()
+        self.assertIn('name="ibge" value="3553807"', h)
+        self.assertIn('name="ausentes" value="1" checked', h)
+        self.assertIn('href="?ibge=3553807&amp;ausentes=1"', h)
+
     def test_fornecedor_concentracao_relatorio(self):
         r = self.api("fornecedores?id=22.222.222%2F0001-22")["dados"]
         self.assertEqual((r["pago"], r["participacao_pct"]), (120, 60))

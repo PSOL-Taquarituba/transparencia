@@ -174,6 +174,12 @@ def detalhe(con, lid):
     return d
 
 
+def formatos_cnpj(texto):
+    digitos = re.sub(r"[./\s-]", "", texto or "")
+    if re.fullmatch("[0-9]{14}", digitos):
+        return digitos, f"{digitos[:2]}.{digitos[2:5]}.{digitos[5:8]}/{digitos[8:12]}-{digitos[12:]}"
+
+
 def listar(con, rota, p, pagina, limite):
     args, filtros = [], []
     resultado = {}
@@ -223,7 +229,11 @@ def listar(con, rota, p, pagina, limite):
         if p.get("orgao"):
             filtros.append("orgao=?")
             args.append(p["orgao"])
-        if q:
+        cnpj = formatos_cnpj(q)
+        if cnpj:
+            filtros.append("documento IN (?,?)")
+            args.extend(cnpj)
+        elif q:
             filtros.append("(instr(normal(fornecedor),normal(?)) OR instr(documento,?))")
             args.extend([q, q])
         where = " AND ".join(filtros + ["mes BETWEEN ? AND ?"])
@@ -246,7 +256,10 @@ def listar(con, rota, p, pagina, limite):
         if p.get("orgao"):
             area.append("orgao=?")
             valores.append(p["orgao"])
-        if q:
+        if cnpj:
+            area.append("fornecedor_documento IN (?,?)")
+            valores.extend(cnpj)
+        elif q:
             area.append("(instr(normal(fornecedor),normal(?)) OR instr(fornecedor_documento,?))")
             valores.extend([q, q])
         resultado["areas_arquivo_anual"] = linhas(con, f"""

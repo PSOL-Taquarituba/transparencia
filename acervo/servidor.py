@@ -1503,13 +1503,18 @@ GUIA_RESUMOS = ('<nav aria-label="Consultas"><a href="/analises">Análises</a><a
                 '<a href="/pagamentos">Pagamentos mensais</a><a href="/cobertura">Cobertura dos dados</a></nav>')
 
 
-def tabela_resumo(registros, campos, titulo):
+def tabela_resumo(registros, campos, titulo, *, filtros=None):
     def celula(r, k):
         v = r.get(k)
         if k == "ficha":
             return f'<a href="/ficha{esc(qs({}, id=r["licitacao_id"]))}">{esc(r["chave"] or r["licitacao_id"])}</a>'
         if k == "orgao" and "mes" in r and v:
-            return f'<a href="{esc(qs({}, ano=r["mes"][:4], orgao=v))}">{esc(v)}</a>'
+            return f'<a href="{esc(qs(filtros or {}, ano=r["mes"][:4], orgao=v, pagina=None))}">{esc(v)}</a>'
+        if k == "fornecedor" and v and "mes" not in r:
+            cnpj = resumos.formatos_cnpj(r.get("fornecedor_documento"))
+            if cnpj and r.get("ano"):
+                url = qs({}, ano=r["ano"], q=cnpj[0], orgao=r.get("orgao"))
+                return f'{esc(v)} · <a href="/pagamentos{esc(url)}">Pagamentos ao CNPJ em {esc(r["ano"])}</a>'
         if k == "id_registro" and v:
             return f'<a href="/registro/{esc(v)}">Registro {esc(v)}</a>'
         if v is None:
@@ -1551,6 +1556,9 @@ def corpo_ficha(d):
                          "acima": "A diferença persiste com apenas os vínculos de alta certeza."}[r["status_alta"]]
                       + " Isso por si só não comprova irregularidade.</p>")
     partes.append(f'<p class="meta">{esc(d["metodo"])}</p>')
+    if d["pagamentos"] or d["empenhos"]:
+        partes.append('<p class="meta">Os links de pagamentos ao CNPJ abrangem todas as compras do fornecedor '
+                      'no órgão e no ano indicados. A ficha reúne os vínculos desta compra.</p>')
     for a in d["alertas"]:
         partes.append(f'<p><strong>{esc(a["titulo"])}</strong> {esc(a["prova"])} {esc(a["nao_prova"])}</p>')
     vigencia = dict(vigencia_inicio="Início", vigencia_fim="Fim")
@@ -1592,10 +1600,25 @@ def html_resumo(rota, d, p):
             partes.append(f'<label>Ano <input name="ano" size="4" value="{esc(p.get("ano") or d.get("ano"))}"></label> ')
         if rota == "pagamentos":
             partes.append(f'<label>Órgão <input name="orgao" value="{esc(p.get("orgao"))}"></label> ')
+        if rota == "fichas":
+            opcoes = (("", "Todas"), ("acima", "Acima do homologado"), ("dentro", "Dentro da tolerância"),
+                      ("sem_dado", "Sem dados para comparar"))
+            partes.append('<label>Comparação com o homologado<select name="status">' +
+                          "".join(f'<option value="{k}"{" selected" if p.get("status") == k else ""}>{t}</option>'
+                                  for k, t in opcoes) + '</select></label>')
+        if rota == "cobertura":
+            for campo, rot in (("ibge", "Código IBGE"), ("fonte", "Fonte"), ("origem", "Origem"),
+                               ("indicador", "Indicador")):
+                if p.get(campo):
+                    partes.append(f'<label>{rot}<input name="{campo}" value="{esc(p[campo])}"></label>')
+            partes.append('<label><input type="checkbox" name="ausentes" value="1"'
+                          + (' checked' if p.get("ausentes") == "1" else '')
+                          + '> Apenas indicadores previstos sem registros</label>')
         partes.append('<button>Buscar</button></form>')
         partes.append(f'<p class="meta">{esc(d["metodo"])}</p>')
         if rota == "fichas":
-            partes.append('<p><a href="?status=acima">Acima do homologado</a> · <a href="/fichas">Todas</a></p>')
+            partes.append(f'<p><a href="{esc(qs(p, status="acima", pagina=None))}">Acima do homologado</a> · '
+                          '<a href="/fichas">Limpar filtros</a></p>')
             campos = dict(ficha="Compra", objeto="Objeto", valor_homologado="Homologado", pago="Pago",
                           contratos="Contratos", aditivos="Aditivos", atas="Atas")
         elif rota == "pagamentos":
@@ -1617,12 +1640,13 @@ def html_resumo(rota, d, p):
             campos = dict(mes="Mês", orgao="Órgão", fornecedor="Fornecedor", documento="Documento",
                           eventos="Pagamentos", pago="Pago", id_registro="Exemplo")
         else:
-            partes.append('<p><a href="?ausentes=1">Indicadores previstos sem registros</a> · <a href="/cobertura">Todos</a></p>')
+            partes.append(f'<p><a href="{esc(qs(p, ausentes=1, pagina=None))}">Indicadores previstos sem registros</a> · '
+                          '<a href="/cobertura">Limpar filtros</a></p>')
             campos = dict(cidade="Cidade", origem="Origem", indicador="Indicador", unidade="Unidade", observacao="Situação",
                           primeira="De", ultima="Até", lacunas="Sem registro", coleta="Coleta", id_registro="Exemplo")
         partes.append(f'<p>{d["total"]} resultados · página {d["pagina"]}</p>')
         if d["registros"]:
-            partes.append(tabela_resumo(d["registros"], campos, titulo))
+            partes.append(tabela_resumo(d["registros"], campos, titulo, filtros=p))
         for n, texto in ((d["pagina"]-1, "Anterior"), (d["pagina"]+1, "Próxima")):
             if 0 < n and (n-1)*d["limite"] < d["total"]:
                 partes.append(f'<a href="{esc(qs(p, pagina=n))}">{texto}</a> ')
