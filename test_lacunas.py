@@ -195,6 +195,16 @@ class TestIegm(unittest.TestCase):
 
 
 class TestVizinhos(unittest.TestCase):
+    def test_rotina_regional_so_comparativos(self):
+        from acervo.coletar import escopos_comparativos
+        fonte = Regiao()
+        lista = escopos_comparativos(fonte, fonte.escopos_padrao(SEM_REDE, 2022))
+        self.assertIn("consultas", lista)
+        self.assertIn("3521804-pop-pib", lista)
+        for e in lista:
+            if e != "consultas":
+                self.assertNotIn(fonte.origem(e)[0].id, FORA_DA_COMPARACAO)
+
     def test_escopos_regionais_novos(self):
         r = Regiao()
         escopos = r.escopos_padrao(SEM_REDE, 2022)
@@ -285,6 +295,17 @@ class TestVizinhos(unittest.TestCase):
         self.assertIn("série desde 2022", itens["2022-cempre_2022_v706"]["conta"])
         antigo = dict(IBGEEconomiaAgro().limpar("cempre", bruto))
         self.assertEqual(antigo["2022-cempre_v706"]["conta"], "Número de unidades locais")
+
+    def test_perfil_economico_regional(self):
+        con = _db(self)
+        for k, n, u in [("estimativa", 20000, "Pessoas"), ("pam_v215_0", 40000, "Mil Reais"),
+                        ("cempre_2022_v707", 6000, "Pessoas")]:
+            _add(con, "ibge_cidade" if k == "estimativa" else "ibge_economia", k,
+                 {"data": "2024-01-01", "ano": 2024, "indicador": k, "medida": n, "unidade": u})
+        cidades = comparacao(con, "2024")["municipios"]
+        self.assertEqual(cidades[0]["indicadores"]["lavouras_hab"], 2000)
+        self.assertEqual(cidades[0]["indicadores"]["ocupados_mil"], 300)
+        self.assertIsNone(cidades[1]["indicadores"]["ocupados_mil"])
 
     def test_comparacao_ignora_origens_fora_dela(self):
         con = _db(self)

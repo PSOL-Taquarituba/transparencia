@@ -549,6 +549,7 @@ class Esgoto:
 
 
 VIZINHOS = {"3521804": "Itaí", "3515400": "Fartura", "3553005": "Taguaí"}
+SOMENTE_HISTORICO = {"itai_diario", "itai_licitacoes"}
 
 
 class _CNESRegional(CNESEstabelecimentos):

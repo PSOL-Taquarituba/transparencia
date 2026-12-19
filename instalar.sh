@@ -20,7 +20,7 @@ cat >> "$TMP" <<EOF
 */5 * * * * $DIR/servidor.sh
 */5 * * * * $DIR/atualizar.sh
 15 */3 * * * $DIR/coletar.sh --fontes pncp_contratos,pncp_licitacoes,pncp_atas
-40 5 * * *  $DIR/coletar.sh --fontes tce_despesas,tce_receitas,prefeitura_diario,prefeitura_licitacoes,prefeitura_legislacao,prefeitura_concursos,camara_proposicoes,itai_diario,itai_licitacoes,pncp_aditivos,pncp_itens
+40 5 * * *  $DIR/coletar.sh --fontes tce_despesas,tce_receitas,prefeitura_diario,prefeitura_licitacoes,prefeitura_legislacao,prefeitura_concursos,camara_proposicoes,pncp_aditivos,pncp_itens
 10 4 * * 1  $DIR/coletar.sh --fontes ibge_cidade,ibge_esgoto,ibge_domicilios,ibge_demografia,ibge_economia,ibge_ipca,tesouro_dca,tesouro_fiscal,inep_escola,fnde_pnae,fnde_pnate,prefeitura_cargos,camara_cargos,sus_atendimentos,sus_cnes,mds_protecao,tce_obras,transferegov
 0 1 * * 3  $DIR/coletar.sh --fontes regiao
 20 2 8 * * $DIR/coletar.sh --fontes sinisa_esgoto,sinisa_agua,sinisa_residuos,sinisa_drenagem,cgu_emendas,tce_iegm,tse_eleicoes

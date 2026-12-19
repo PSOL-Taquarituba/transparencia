@@ -61,8 +61,8 @@ O SQLite público (esquema 2) é regenerado no deploy e diariamente. Todas as co
 | `prefeitura_legislacao` | Leis, decretos e portarias municipais (`2020–2026`) | Dados Abertos · Prefeitura | todo dia 05:40 |
 | `prefeitura_concursos` | Concursos públicos e processos seletivos (`2014–2026`) | Dados Abertos · Prefeitura | todo dia 05:40 |
 | `camara_proposicoes` | Vereadores, pautas, projetos, indicações e requerimentos | Câmara de Taquarituba (HTML) | todo dia 05:40 |
-| `itai_diario` | Diário Oficial Eletrônico de Itaí | Dados Abertos · Itaí | todo dia 05:40 |
-| `itai_licitacoes` | Licitações publicadas no portal de Itaí | Dados Abertos · Itaí | todo dia 05:40 |
+| `itai_diario` | Diário Oficial Eletrônico de Itaí | Dados Abertos · Itaí | histórico, sem coleta automática |
+| `itai_licitacoes` | Licitações publicadas no portal de Itaí | Dados Abertos · Itaí | histórico, sem coleta automática |
 | `ibge_cidade` | Censo, estimativas populacionais e PIB nominal | IBGE SIDRA | segunda às 04:10 |
 | `ibge_ipca` | IPCA mensal e média anual (deflator) | IBGE SIDRA | segunda às 04:10 |
 | `ibge_demografia` | Urbano/rural, cor/raça, alfabetização e pirâmide (Censo 2022) | IBGE SIDRA | segunda às 04:10 |
@@ -88,7 +88,7 @@ O SQLite público (esquema 2) é regenerado no deploy e diariamente. Todas as co
 | `tce_iegm` | Índice de Efetividade da Gestão Municipal (IEG-M e 7 dimensões), por exercício desde 2014 | Painel IEG-M · TCE-SP | dia 8 às 02:20 |
 | `cgu_emendas` | Emendas parlamentares federais pagas | Portal da Transparência · CGU | dia 8 às 02:20 |
 | `tse_eleicoes` | Resultado oficial de 2024 para prefeito e vereador: comparecimento e votos por candidato | Resultados · TSE | dia 8 às 02:20 |
-| `regiao` | Séries dos três vizinhos (PIB, Censo, RGF/RREO, CNES, SINISA com drenagem, PNAE, PNATE, Emendas, TCE mensal, IEG-M, MDS, demografia e economia do IBGE, obras do TCE-SP, Transferegov, resultado eleitoral de 2024, contratos e licitações do PNCP de cada Prefeitura) | Mesmas bases nacionais e TCE-SP | quarta às 01:00 |
+| `regiao` | Indicadores comparáveis de população, economia, educação, saúde, saneamento e finanças | Bases nacionais e TCE-SP | quarta às 01:00 |
 
 ## Serviços e comparação regional
 
@@ -200,8 +200,7 @@ Cuidados que valem para todas as fontes:
   é a consulta do exercício, que traz todos os municípios.
 - O CEMPRE tem duas séries em `ibge_economia`: `cempre_*` (tabela 1685, até 2021) e `cempre_2022_*` (tabela 9509,
   de 2022 em diante). O IBGE mudou a metodologia e os números não se emendam.
-- Na fonte `regiao`, as origens `tce_iegm`, `sinisa_drenagem`, `fnde_pnate`, `mds_protecao`, `ibge_demografia` e
-  `ibge_economia` ficam disponíveis em `/api/registros?fonte=regiao` mas ainda não entram nos cálculos de `/regiao`.
+- A rotina regional usa apenas séries para comparação. O perfil econômico inclui o valor das lavouras por habitante (PAM) e o pessoal ocupado por mil habitantes (CEMPRE desde 2022). Os municípios são vizinhos geográficos e a semelhança deve ser avaliada por indicador.
   Só entram exercícios de 2022 em diante, como nas demais séries regionais. Ficam de fora o CEMPRE antigo e a
   lista de equipamentos do SUAS. Todo registro regional tem `valor` nulo para não entrar em somas. Quando a origem
   traz reais, o número fica em `valor_origem` e em `medida`.
@@ -265,7 +264,7 @@ A regra é uma só: coleta ruim não substitui coleta boa. O site segue mostrand
   `--novas` e `--pendentes` não têm prazo, a não ser que `--prazo` seja passado.
 
 A busca geral (`/busca` e `/api/registros` sem `fonte`) traz só Taquarituba. As coleções das cidades vizinhas
-(`regiao`, `itai_diario`, `itai_licitacoes`) existem para a comparação e só vêm quando pedidas pelo nome.
+ficam separadas. A fonte `regiao` alimenta a comparação semanal. As coleções `itai_diario` e `itai_licitacoes` são históricas, fora do cron, da carga automática e do monitoramento de fontes ativas.
 
 Tipo de dado novo dentro da fonte `regiao` também ganha carga histórica sozinho no deploy: `--novas` olha quais
 tipos nunca foram coletados e pede só os períodos deles.

@@ -19,7 +19,8 @@ import traceback
 
 from . import banco
 from .banco import canonico, sha256
-from .fontes import FONTES, VIZINHOS, sem_acento
+from .fontes import FONTES, VIZINHOS, SOMENTE_HISTORICO, sem_acento
+from .regiao import FORA_DA_COMPARACAO
 from .novas_fontes import liberar_hosts
 from .privacidade import mascarar_obj
 
@@ -302,6 +303,18 @@ def executar_fonte(con, fonte, escopos, forcar=False, prazo=None):
     return status
 
 
+def escopos_comparativos(fonte, escopos):
+    """Evita baixar documentos individuais dos vizinhos, inclusive nas repetições."""
+    def incluir(e):
+        if e == "consultas":
+            return True
+        _, tipo, periodo = e.split("-", 2)
+        if tipo == "economia":
+            return periodo in ("pam", "cempre_2022")
+        return tipo in fonte.tipos and fonte.tipos[tipo].id not in FORA_DA_COMPARACAO
+    return [e for e in escopos if incluir(e)]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--fontes", help="ids separados por vírgula: " + ", ".join(FONTES))
@@ -326,7 +339,8 @@ def main():
         print(json.dumps(r, ensure_ascii=False, indent=2))
         sys.exit(0 if r["ok"] else 1)
 
-    ids = [i.strip() for i in a.fontes.split(",")] if a.fontes else list(FONTES)
+    ids = ([i.strip() for i in a.fontes.split(",")] if a.fontes else
+           [fid for fid in FONTES if fid not in SOMENTE_HISTORICO])
     desconhecidas = [i for i in ids if i not in FONTES]
     if desconhecidas:
         ap.error("fonte desconhecida: " + ", ".join(desconhecidas))
@@ -361,7 +375,12 @@ def main():
     for fid, escopos in plano:
         fonte = FONTES[fid]
         # Os períodos padrão são calculados na vez de cada fonte (algumas consultam a origem para isso).
-        estados.append(executar_fonte(con, fonte, escopos or fonte.escopos_padrao(hoje, a.desde), a.forcar,
+        periodos = escopos or fonte.escopos_padrao(hoje, a.desde)
+        if fid == "regiao" and not a.escopos:
+            periodos = escopos_comparativos(fonte, periodos)
+            if not periodos:
+                continue
+        estados.append(executar_fonte(con, fonte, periodos, a.forcar,
                                       prazo=prazo_min * 60 or None))
     print(f"[{agora()}] coleta terminada")
     sys.exit(codigo_saida(estados))

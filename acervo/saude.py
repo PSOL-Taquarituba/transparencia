@@ -8,7 +8,7 @@ import datetime as dt
 import re
 from pathlib import Path
 
-from .fontes import FONTES
+from .fontes import FONTES, SOMENTE_HISTORICO
 
 PRAZO_PADRAO = 10
 RUINS = ("falhou", "atenção", "atrasada", "sem coleta")
@@ -44,6 +44,8 @@ def saude(con, agora=None):
         "SELECT fonte, MAX(id) id, MAX(inicio) inicio FROM execucoes WHERE status IN ('ok','parcial','alerta') GROUP BY fonte")}
     fontes = []
     for f in FONTES.values():
+        if f.id in SOMENTE_HISTORICO:
+            continue
         u, b = ultima.get(f.id), boa.get(f.id)
         prazo = limite.get(f.id, PRAZO_PADRAO)
         dias = None

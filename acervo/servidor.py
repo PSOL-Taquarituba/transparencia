@@ -27,7 +27,7 @@ from .saude import saude, RUINS
 from .compras import compras
 from .coletar import numero_normalizado
 from . import consultas, publico, resumos, prontos
-from .fontes import FONTES, VIZINHOS, sem_acento
+from .fontes import FONTES, SOMENTE_HISTORICO, VIZINHOS, sem_acento
 from .privacidade import mascarar_obj, mascarar_texto, termo_e_cpf
 
 TITULO = "Acervo de Transparência · Taquarituba/SP"
@@ -1115,6 +1115,8 @@ TEXTO_ESTADO = {
 
 
 def aviso_saude(con, fid):
+    if fid in SOMENTE_HISTORICO:
+        return '<p class="sub">Coleção histórica sem atualização automática. <a href="/regiao">Comparar indicadores municipais</a></p>'
     s = next((x for x in saude(con)["fontes"] if x["id"] == fid), None)
     if not s or s["estado"] not in RUINS:
         return ""

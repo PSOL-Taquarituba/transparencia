@@ -152,7 +152,8 @@ class TestSaude(unittest.TestCase):
 
     def test_toda_fonte_agendada_existe_e_toda_fonte_tem_agenda(self):
         from acervo.fontes import FONTES
-        self.assertEqual(set(prazos()), set(FONTES))
+        self.assertEqual(set(prazos()), set(FONTES) - {"itai_diario", "itai_licitacoes"})
+        self.assertEqual(set(prazos()), {f["id"] for f in saude(_db(self))["fontes"]})
 
     def test_estados(self):
         con = _db(self)

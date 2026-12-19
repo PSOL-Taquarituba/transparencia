@@ -10,11 +10,13 @@ CIDADES = {"3553807": "Taquarituba", **VIZINHOS}
 # As chaves regionais começam pelo código IBGE de sete dígitos.
 FILTRO_REGIAO = "(r.fonte != 'regiao' OR substr(r.chave,1,7) IN (" + ",".join("?" for _ in VIZINHOS) + "))"
 # Origens regionais guardadas para consulta em /api/registros, fora dos cálculos desta comparação.
-FORA_DA_COMPARACAO = {"tce_iegm", "sinisa_drenagem", "fnde_pnate", "mds_protecao", "ibge_demografia", "ibge_economia",
+FORA_DA_COMPARACAO = {"tce_iegm", "sinisa_drenagem", "fnde_pnate", "mds_protecao", "ibge_demografia",
                       "tce_obras", "transferegov", "tse_eleicoes", "pncp_contratos", "pncp_licitacoes"}
 METRICAS = {
     "habitantes": ("População", "pessoas"),
     "pib_hab": ("PIB por habitante", "R$"),
+    "lavouras_hab": ("Valor da produção das lavouras por habitante · IBGE/PAM", "R$"),
+    "ocupados_mil": ("Pessoal ocupado nas organizações locais por mil habitantes · IBGE/CEMPRE", "pessoas"),
     "infantil": ("Creche e pré-escola municipais", "matrículas"),
     "infantil_por_matricula": ("Educação infantil por matrícula", "R$"),
     "iniciais": ("1º ao 5º ano na rede municipal", "matrículas"),
@@ -69,15 +71,19 @@ def comparacao(con, ano=None):
     ids = defaultdict(dict)
     consultas = defaultdict(dict)
     tce_mensal = defaultdict(lambda: defaultdict(dict))
-    for rid, texto in con.execute(f"""
-        SELECT r.id,v.dados FROM registros r JOIN versoes v USING(hash)
+    for rid, fonte, texto in con.execute(f"""
+        SELECT r.id,r.fonte,v.dados FROM registros r JOIN versoes v USING(hash)
         WHERE r.removido=0 AND {FILTRO_REGIAO} AND r.data BETWEEN ? AND ?
           AND r.fonte IN ('tesouro_dca','tesouro_fiscal','ibge_cidade','inep_escola','fnde_pnae',
-                          'sus_atendimentos','sinisa_esgoto','sinisa_agua','sinisa_residuos','regiao')
+                          'sus_atendimentos','sinisa_esgoto','sinisa_agua','sinisa_residuos','regiao','ibge_economia')
         ORDER BY r.data, r.id""", (*VIZINHOS, f"{ano}-01-01", f"{ano}-12-31")):
         d = json.loads(texto)
         cod = d.get("municipio_ibge", "3553807")
         indicador = d.get("indicador")
+        if fonte == "ibge_economia" or d.get("origem") == "ibge_economia":
+            unidade = {"pam_v215_0": "Mil Reais", "cempre_2022_v707": "Pessoas"}.get(indicador)
+            if not unidade or d.get("unidade") != unidade:
+                continue
         if not indicador or d.get("origem") in FORA_DA_COMPARACAO:
             continue
         if indicador == "0301010064":
@@ -154,6 +160,8 @@ def comparacao(con, ano=None):
         dados = {
             "habitantes": pop,
             "pib_hab": razao(v.get("pib"), pop),
+            "lavouras_hab": razao(v["pam_v215_0"] * 1000, pop) if v.get("pam_v215_0") is not None else None,
+            "ocupados_mil": razao(v["cempre_2022_v707"] * 1000, pop) if v.get("cempre_2022_v707") is not None else None,
             "infantil": infantil,
             "infantil_por_matricula": razao(v.get("educacao_365"), infantil),
             "iniciais": soma([f"ano{i}" for i in range(1, 6)]),
@@ -191,7 +199,9 @@ def comparacao(con, ano=None):
     return {"ano": ano, "anos": anos, "municipios": cidades, "meses_sus_referencia": meses,
             "notas_cobertura": notas_cobertura,
             "metricas": {k: {"nome": n, "unidade": u} for k, (n, u) in METRICAS.items()},
-            "metodo": "Mesmo ano de referência (exceto Censo de esgoto/água/lixo e cadastro CNES, que usam a edição mais recente disponível). "
+            "metodo": "Compare primeiro a população, a infraestrutura de água e esgoto e o perfil econômico. "
+                      "O grupo é geográfico. A produção das lavouras e o pessoal ocupado ajudam a avaliar a semelhança econômica, mas não medem renda familiar. "
+                      "Mesmo ano de referência (exceto Censo de esgoto/água/lixo e cadastro CNES, que usam a edição mais recente disponível). "
                       "Gastos pagos em reais nominais. População do IBGE sem interpolação. Educação infantil usa a subfunção 365 e matrículas municipais. "
                       "Consultas aprovadas por local de atendimento nos meses de Taquarituba. Só entram cidades com lançamentos em todos esses meses. "
                       "A oferta regional pode atrair moradores de fora. Diferenças de rede e de serviços "
